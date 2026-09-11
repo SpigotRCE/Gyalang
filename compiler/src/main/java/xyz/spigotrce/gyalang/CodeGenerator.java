@@ -26,6 +26,7 @@ import xyz.spigotrce.gyalang.ast.Identifier;
 import xyz.spigotrce.gyalang.ast.IfStmt;
 import xyz.spigotrce.gyalang.ast.IntLiteral;
 import xyz.spigotrce.gyalang.ast.NamedArg;
+import xyz.spigotrce.gyalang.ast.NoneLiteral;
 import xyz.spigotrce.gyalang.ast.Param;
 import xyz.spigotrce.gyalang.ast.PassStmt;
 import xyz.spigotrce.gyalang.ast.Program;
@@ -620,6 +621,7 @@ public class CodeGenerator {
       case FloatLiteral(double value) -> emitFloatConstant(mv, value);
       case StringLiteral(String value) -> mv.visitLdcInsn(value);
       case BoolLiteral(boolean value) -> mv.visitInsn(value ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+      case NoneLiteral none -> mv.visitInsn(Opcodes.ACONST_NULL);
       case Identifier id -> emitIdentifier(mv, frame, id);
       case GetAttr getAttr -> emitGetAttr(mv, ctx, frame, scope, fields, getAttr);
       case BinExpr bin -> emitBinExpr(mv, ctx, frame, scope, fields, bin);

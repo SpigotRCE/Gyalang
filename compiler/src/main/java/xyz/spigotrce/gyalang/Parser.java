@@ -18,6 +18,7 @@ import xyz.spigotrce.gyalang.ast.Identifier;
 import xyz.spigotrce.gyalang.ast.IfStmt;
 import xyz.spigotrce.gyalang.ast.IntLiteral;
 import xyz.spigotrce.gyalang.ast.NamedArg;
+import xyz.spigotrce.gyalang.ast.NoneLiteral;
 import xyz.spigotrce.gyalang.ast.Param;
 import xyz.spigotrce.gyalang.ast.PassStmt;
 import xyz.spigotrce.gyalang.ast.Program;
@@ -441,6 +442,10 @@ public class Parser {
           case "False" -> {
             advance();
             yield new BoolLiteral(false);
+          }
+          case "None" -> {
+            advance();
+            yield new NoneLiteral();
           }
           case "input", "len", "int", "float", "str", "bool", "print" -> {
             advance();
