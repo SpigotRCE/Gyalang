@@ -6,6 +6,7 @@ public record BinExpr(Op op, Expr left, Expr right) implements Expr {
     SUB,
     MUL,
     DIV,
+    FLOORDIV,
     MOD,
     EQ,
     NEQ,

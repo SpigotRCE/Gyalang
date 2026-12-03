@@ -23,6 +23,7 @@ public record Token(Type type, String value, String filename, int position) {
     MINUS,
     STAR,
     SLASH,
+    DSLASH,
     PERCENT,
     LPAREN,
     RPAREN,

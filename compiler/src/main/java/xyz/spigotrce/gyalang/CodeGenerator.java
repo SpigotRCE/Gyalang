@@ -743,10 +743,6 @@ public class CodeGenerator {
         mv.visitInsn(Opcodes.DCONST_0);
         mv.visitInsn(Opcodes.DRETURN);
       }
-      case BIGINT -> {
-        mv.visitFieldInsn(Opcodes.GETSTATIC, BIG, "ZERO", BIGINT);
-        mv.visitInsn(Opcodes.ARETURN);
-      }
       case "V" -> mv.visitInsn(Opcodes.RETURN);
       default -> {
         mv.visitInsn(Opcodes.ACONST_NULL);
@@ -976,6 +972,11 @@ public class CodeGenerator {
     emitNumericOperand(mv, ctx, frame, scope, fields, bin.right(), floatOp);
 
     if (floatOp) {
+      if (bin.op() == BinExpr.Op.FLOORDIV) {
+        mv.visitInsn(Opcodes.DDIV);
+        mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Math", "floor", "(D)D", false);
+        return;
+      }
       mv.visitInsn(
           switch (bin.op()) {
             case ADD -> Opcodes.DADD;
@@ -986,12 +987,19 @@ public class CodeGenerator {
             default -> throw new UnsupportedOperationException(bin.op().name());
           });
     } else {
-      // arbitrary-precision ints; / and % floor like Python
+      // arbitrary-precision ints; "/" is true division (-> double), "//" and "%" floor like Python
       switch (bin.op()) {
         case ADD -> emitBigCall(mv, "add");
         case SUB -> emitBigCall(mv, "subtract");
         case MUL -> emitBigCall(mv, "multiply");
         case DIV ->
+            mv.visitMethodInsn(
+                Opcodes.INVOKESTATIC,
+                RUNTIME,
+                "truediv",
+                "(" + BIGINT + BIGINT + ")D",
+                false);
+        case FLOORDIV ->
             mv.visitMethodInsn(
                 Opcodes.INVOKESTATIC,
                 RUNTIME,
@@ -1697,7 +1705,7 @@ public class CodeGenerator {
         return STRING_TYPE;
       }
       boolean floatOp = "D".equals(leftType) || "D".equals(rightType);
-      return floatOp ? "D" : BIGINT;
+      return floatOp || op == BinExpr.Op.DIV ? "D" : BIGINT;
     }
     if (expr instanceof UnaryExpr(UnaryExpr.Op op, Expr operand)) {
       return op == UnaryExpr.Op.NOT ? "Z" : typeOf(mv, ctx, frame, scope, fields, operand);

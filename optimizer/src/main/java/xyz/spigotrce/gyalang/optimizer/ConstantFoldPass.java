@@ -96,8 +96,10 @@ public class ConstantFoldPass implements OptimizationPass {
       case ADD -> new IntLiteral(left.add(right));
       case SUB -> new IntLiteral(left.subtract(right));
       case MUL -> new IntLiteral(left.multiply(right));
-      // division and modulo floor (like Python) so that a == (a / b) * b + a % b
-      case DIV -> right.signum() != 0 ? new IntLiteral(floorDiv(left, right)) : null;
+      // like Python: "/" is true division (float), "//" and "%" floor so that
+      // a == (a // b) * b + a % b
+      case DIV -> right.signum() != 0 ? new FloatLiteral(trueDiv(left, right)) : null;
+      case FLOORDIV -> right.signum() != 0 ? new IntLiteral(floorDiv(left, right)) : null;
       case MOD -> right.signum() != 0 ? new IntLiteral(floorMod(left, right)) : null;
       case EQ -> new BoolLiteral(left.compareTo(right) == 0);
       case NEQ -> new BoolLiteral(left.compareTo(right) != 0);
@@ -107,6 +109,12 @@ public class ConstantFoldPass implements OptimizationPass {
       case GTE -> new BoolLiteral(left.compareTo(right) >= 0);
       default -> null;
     };
+  }
+
+  private static double trueDiv(BigInteger a, BigInteger b) {
+    return new java.math.BigDecimal(a)
+        .divide(new java.math.BigDecimal(b), java.math.MathContext.DECIMAL128)
+        .doubleValue();
   }
 
   private static BigInteger floorDiv(BigInteger a, BigInteger b) {
@@ -126,6 +134,7 @@ public class ConstantFoldPass implements OptimizationPass {
       case SUB -> new FloatLiteral(left - right);
       case MUL -> new FloatLiteral(left * right);
       case DIV -> new FloatLiteral(left / right);
+      case FLOORDIV -> new FloatLiteral(Math.floor(left / right));
       case EQ -> new BoolLiteral(left == right);
       case NEQ -> new BoolLiteral(left != right);
       case LT -> new BoolLiteral(left < right);

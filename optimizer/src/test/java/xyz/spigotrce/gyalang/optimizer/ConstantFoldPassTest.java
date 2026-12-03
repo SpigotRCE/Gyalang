@@ -50,7 +50,7 @@ class ConstantFoldPassTest {
 
   @Test
   void foldsDivisionAndModuloLikePython() {
-    Expr div =
+    Expr trueDiv =
         printedValue(
             pass.run(
                     new Program(
@@ -58,6 +58,17 @@ class ConstantFoldPassTest {
                             printStmt(
                                 new BinExpr(
                                     BinExpr.Op.DIV, new IntLiteral(-7), new IntLiteral(2))))))
+                .statements()
+                .getFirst());
+    assertEquals(-3.5, ((FloatLiteral) trueDiv).value());
+    Expr div =
+        printedValue(
+            pass.run(
+                    new Program(
+                        List.of(
+                            printStmt(
+                                new BinExpr(
+                                    BinExpr.Op.FLOORDIV, new IntLiteral(-7), new IntLiteral(2))))))
                 .statements()
                 .getFirst());
     Expr mod =

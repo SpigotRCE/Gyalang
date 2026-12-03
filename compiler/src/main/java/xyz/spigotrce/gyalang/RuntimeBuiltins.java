@@ -32,6 +32,8 @@ class RuntimeBuiltins {
     emitStringify(cw);
     emitToBig(cw);
     emitFloorDiv(cw);
+    emitTrueDiv(cw);
+    emitFloatRepr(cw);
     emitFloorMod(cw);
     emitPrint(cw);
     emitInput(cw);
@@ -94,6 +96,17 @@ class RuntimeBuiltins {
     mv.visitInsn(Opcodes.ARETURN);
 
     mv.visitLabel(notBool);
+    Label notDouble = new Label();
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.INSTANCEOF, "java/lang/Double");
+    mv.visitJumpInsn(Opcodes.IFEQ, notDouble);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Double");
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Double", "doubleValue", "()D", false);
+    mv.visitMethodInsn(Opcodes.INVOKESTATIC, CLASS_INTERNAL, "floatRepr", "(D)Ljava/lang/String;", false);
+    mv.visitInsn(Opcodes.ARETURN);
+
+    mv.visitLabel(notDouble);
     mv.visitVarInsn(Opcodes.ALOAD, 0);
     mv.visitMethodInsn(
         Opcodes.INVOKESTATIC,
@@ -420,6 +433,180 @@ class RuntimeBuiltins {
 
     mv.visitLabel(done);
     mv.visitVarInsn(Opcodes.ALOAD, 3);
+    mv.visitInsn(Opcodes.ARETURN);
+    mv.visitMaxs(0, 0);
+    mv.visitEnd();
+  }
+
+  private static void emitTrueDiv(ClassWriter cw) {
+    // double truediv(BigInteger a, BigInteger b): Python "/" on ints.
+    //   return new BigDecimal(a).divide(new BigDecimal(b), MathContext.DECIMAL128).doubleValue();
+    String bd = "java/math/BigDecimal";
+    String bdDesc = "L" + bd + ";";
+    String mc = "java/math/MathContext";
+    MethodVisitor mv =
+        cw.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+            "truediv",
+            "(" + BIG_DESC + BIG_DESC + ")D",
+            null,
+            null);
+    mv.visitCode();
+    mv.visitTypeInsn(Opcodes.NEW, bd);
+    mv.visitInsn(Opcodes.DUP);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitMethodInsn(Opcodes.INVOKESPECIAL, bd, "<init>", "(" + BIG_DESC + ")V", false);
+    mv.visitTypeInsn(Opcodes.NEW, bd);
+    mv.visitInsn(Opcodes.DUP);
+    mv.visitVarInsn(Opcodes.ALOAD, 1);
+    mv.visitMethodInsn(Opcodes.INVOKESPECIAL, bd, "<init>", "(" + BIG_DESC + ")V", false);
+    mv.visitFieldInsn(Opcodes.GETSTATIC, mc, "DECIMAL128", "L" + mc + ";");
+    mv.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL, bd, "divide", "(" + bdDesc + "L" + mc + ";)" + bdDesc, false);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, bd, "doubleValue", "()D", false);
+    mv.visitInsn(Opcodes.DRETURN);
+    mv.visitMaxs(0, 0);
+    mv.visitEnd();
+  }
+
+  private static void emitFloatRepr(ClassWriter cw) {
+    // String floatRepr(double d): Python's repr(float).
+    //   String s = Double.toString(d);
+    //   int i = s.indexOf('E');
+    //   if (i < 0) return s;                       // Java already prints it like Python
+    //   int x = Integer.parseInt(s.substring(i + 1));
+    //   if (x >= -4 && x < 16) {                   // Python still uses fixed notation here
+    //     String p = new BigDecimal(s).stripTrailingZeros().toPlainString();
+    //     return p.indexOf('.') < 0 ? p + ".0" : p;
+    //   }
+    //   String m = s.substring(0, i);
+    //   if (m.endsWith(".0")) m = m.substring(0, m.length() - 2);
+    //   int ax = Math.abs(x);
+    //   return m + "e" + (x < 0 ? "-" : "+") + (ax < 10 ? "0" : "") + ax;
+    String str = "java/lang/String";
+    String sb = "java/lang/StringBuilder";
+    String sbDesc = "L" + sb + ";";
+    MethodVisitor mv =
+        cw.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+            "floatRepr",
+            "(D)Ljava/lang/String;",
+            null,
+            null);
+    mv.visitCode();
+    // locals: 0-1 = d, 2 = s, 3 = i, 4 = x, 5 = p/m, 6 = ax
+    Label hasExp = new Label();
+    Label sci = new Label();
+    Label hasDot = new Label();
+    Label noZeroSuffix = new Label();
+    Label positive = new Label();
+    Label noPad = new Label();
+
+    mv.visitVarInsn(Opcodes.DLOAD, 0);
+    mv.visitMethodInsn(
+        Opcodes.INVOKESTATIC, "java/lang/Double", "toString", "(D)Ljava/lang/String;", false);
+    mv.visitVarInsn(Opcodes.ASTORE, 2);
+    mv.visitVarInsn(Opcodes.ALOAD, 2);
+    mv.visitIntInsn(Opcodes.BIPUSH, 'E');
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, str, "indexOf", "(I)I", false);
+    mv.visitVarInsn(Opcodes.ISTORE, 3);
+    mv.visitVarInsn(Opcodes.ILOAD, 3);
+    mv.visitJumpInsn(Opcodes.IFGE, hasExp);
+    mv.visitVarInsn(Opcodes.ALOAD, 2);
+    mv.visitInsn(Opcodes.ARETURN);
+
+    mv.visitLabel(hasExp);
+    mv.visitVarInsn(Opcodes.ALOAD, 2);
+    mv.visitVarInsn(Opcodes.ILOAD, 3);
+    mv.visitInsn(Opcodes.ICONST_1);
+    mv.visitInsn(Opcodes.IADD);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, str, "substring", "(I)Ljava/lang/String;", false);
+    mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Integer", "parseInt", "(Ljava/lang/String;)I", false);
+    mv.visitVarInsn(Opcodes.ISTORE, 4);
+
+    // if (x < -4 || x >= 16) goto sci
+    mv.visitVarInsn(Opcodes.ILOAD, 4);
+    mv.visitIntInsn(Opcodes.BIPUSH, -4);
+    mv.visitJumpInsn(Opcodes.IF_ICMPLT, sci);
+    mv.visitVarInsn(Opcodes.ILOAD, 4);
+    mv.visitIntInsn(Opcodes.BIPUSH, 16);
+    mv.visitJumpInsn(Opcodes.IF_ICMPGE, sci);
+
+    // fixed notation
+    mv.visitTypeInsn(Opcodes.NEW, "java/math/BigDecimal");
+    mv.visitInsn(Opcodes.DUP);
+    mv.visitVarInsn(Opcodes.ALOAD, 2);
+    mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/math/BigDecimal", "<init>", "(Ljava/lang/String;)V", false);
+    mv.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL,
+        "java/math/BigDecimal",
+        "stripTrailingZeros",
+        "()Ljava/math/BigDecimal;",
+        false);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/math/BigDecimal", "toPlainString", "()Ljava/lang/String;", false);
+    mv.visitVarInsn(Opcodes.ASTORE, 5);
+    mv.visitVarInsn(Opcodes.ALOAD, 5);
+    mv.visitIntInsn(Opcodes.BIPUSH, '.');
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, str, "indexOf", "(I)I", false);
+    mv.visitJumpInsn(Opcodes.IFGE, hasDot);
+    mv.visitVarInsn(Opcodes.ALOAD, 5);
+    mv.visitLdcInsn(".0");
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, str, "concat", "(Ljava/lang/String;)Ljava/lang/String;", false);
+    mv.visitInsn(Opcodes.ARETURN);
+    mv.visitLabel(hasDot);
+    mv.visitVarInsn(Opcodes.ALOAD, 5);
+    mv.visitInsn(Opcodes.ARETURN);
+
+    // scientific notation
+    mv.visitLabel(sci);
+    mv.visitVarInsn(Opcodes.ALOAD, 2);
+    mv.visitInsn(Opcodes.ICONST_0);
+    mv.visitVarInsn(Opcodes.ILOAD, 3);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, str, "substring", "(II)Ljava/lang/String;", false);
+    mv.visitVarInsn(Opcodes.ASTORE, 5);
+    mv.visitVarInsn(Opcodes.ALOAD, 5);
+    mv.visitLdcInsn(".0");
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, str, "endsWith", "(Ljava/lang/String;)Z", false);
+    mv.visitJumpInsn(Opcodes.IFEQ, noZeroSuffix);
+    mv.visitVarInsn(Opcodes.ALOAD, 5);
+    mv.visitInsn(Opcodes.ICONST_0);
+    mv.visitVarInsn(Opcodes.ALOAD, 5);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, str, "length", "()I", false);
+    mv.visitInsn(Opcodes.ICONST_2);
+    mv.visitInsn(Opcodes.ISUB);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, str, "substring", "(II)Ljava/lang/String;", false);
+    mv.visitVarInsn(Opcodes.ASTORE, 5);
+    mv.visitLabel(noZeroSuffix);
+
+    mv.visitVarInsn(Opcodes.ILOAD, 4);
+    mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Math", "abs", "(I)I", false);
+    mv.visitVarInsn(Opcodes.ISTORE, 6);
+
+    mv.visitTypeInsn(Opcodes.NEW, sb);
+    mv.visitInsn(Opcodes.DUP);
+    mv.visitMethodInsn(Opcodes.INVOKESPECIAL, sb, "<init>", "()V", false);
+    mv.visitVarInsn(Opcodes.ALOAD, 5);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, sb, "append", "(Ljava/lang/String;)" + sbDesc, false);
+    mv.visitLdcInsn("e");
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, sb, "append", "(Ljava/lang/String;)" + sbDesc, false);
+    mv.visitVarInsn(Opcodes.ILOAD, 4);
+    mv.visitJumpInsn(Opcodes.IFGE, positive);
+    mv.visitLdcInsn("-");
+    Label signDone = new Label();
+    mv.visitJumpInsn(Opcodes.GOTO, signDone);
+    mv.visitLabel(positive);
+    mv.visitLdcInsn("+");
+    mv.visitLabel(signDone);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, sb, "append", "(Ljava/lang/String;)" + sbDesc, false);
+    mv.visitVarInsn(Opcodes.ILOAD, 6);
+    mv.visitIntInsn(Opcodes.BIPUSH, 10);
+    mv.visitJumpInsn(Opcodes.IF_ICMPGE, noPad);
+    mv.visitLdcInsn("0");
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, sb, "append", "(Ljava/lang/String;)" + sbDesc, false);
+    mv.visitLabel(noPad);
+    mv.visitVarInsn(Opcodes.ILOAD, 6);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, sb, "append", "(I)" + sbDesc, false);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, sb, "toString", "()Ljava/lang/String;", false);
     mv.visitInsn(Opcodes.ARETURN);
     mv.visitMaxs(0, 0);
     mv.visitEnd();

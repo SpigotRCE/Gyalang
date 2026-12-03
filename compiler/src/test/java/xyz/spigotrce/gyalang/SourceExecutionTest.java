@@ -61,18 +61,35 @@ class SourceExecutionTest {
   }
 
   @Test
-  void divisionAndModuloFloorLikePython() throws Exception {
+  void floorDivisionAndModuloFloorLikePython() throws Exception {
     String source =
         """
         class Main:
             def main() -> None:
                 a: int = -7
                 b: int = 2
-                print(a / b, a % b)
-                print(b / a, b % a)
-                print(-7 / 2, -7 % 2, 7 / -2, 7 % -2)
+                print(a // b, a % b)
+                print(b // a, b % a)
+                print(-7 // 2, -7 % 2, 7 // -2, 7 % -2)
         """;
     assertEquals("-4 1\n-1 -5\n-4 1 -4 -1", executeSource(source, "floor.glg"));
+  }
+
+  @Test
+  void trueDivisionYieldsFloatLikePython() throws Exception {
+    String source =
+        """
+        class Main:
+            def main() -> None:
+                a: int = -7
+                b: int = 2
+                print(a / b, 7 / -2, 10 / 5)
+                print(10 / 3 * 3 + 10 % 3)
+                print(10000000000000000000000000.0 / 7.0, 10000000.0, 0.0001, 0.00001)
+        """;
+    assertEquals(
+        "-3.5 -3.5 2.0\n11.0\n1.4285714285714288e+24 10000000.0 0.0001 1e-05",
+        executeSource(source, "truediv.glg"));
   }
 
   @Test

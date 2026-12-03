@@ -435,12 +435,16 @@ public class TypeCheckPass implements OptimizationPass {
         if (op == BinExpr.Op.ADD && "str".equals(lt) && "str".equals(rt)) {
           return "str";
         }
-        if (!isNumeric(lt) || !lt.equals(rt)) {
+        if (!isNumeric(lt) || !isNumeric(rt)) {
           throw illegal(
-              "operator requires operands of the same numeric type (or str + str), got "
+              "operator requires numeric operands (or str + str), got "
                   + lt + " and " + rt + " (convert explicitly with int(), float() or str())");
         }
-        return lt;
+        // like Python: "/" always yields float; mixing int and float yields float
+        if (op == BinExpr.Op.DIV || "float".equals(lt) || "float".equals(rt)) {
+          return "float";
+        }
+        return "int";
       }
     }
   }

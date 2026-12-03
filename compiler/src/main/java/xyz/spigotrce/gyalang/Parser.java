@@ -500,11 +500,13 @@ public class Parser {
     Expr left = unary();
     while (peek().type() == Token.Type.STAR
         || peek().type() == Token.Type.SLASH
+        || peek().type() == Token.Type.DSLASH
         || peek().type() == Token.Type.PERCENT) {
       BinExpr.Op op =
           switch (peek().type()) {
             case STAR -> BinExpr.Op.MUL;
             case SLASH -> BinExpr.Op.DIV;
+            case DSLASH -> BinExpr.Op.FLOORDIV;
             case PERCENT -> BinExpr.Op.MOD;
             default -> throw error("Unexpected token: " + peek());
           };

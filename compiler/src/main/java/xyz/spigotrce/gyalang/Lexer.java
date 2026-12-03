@@ -229,6 +229,10 @@ public class Lexer {
         return new Token(Token.Type.STAR, "*", filename, pos - 1);
       }
       case '/' -> {
+        if (next == '/') {
+          pos += 2;
+          return new Token(Token.Type.DSLASH, "//", filename, pos - 2);
+        }
         pos++;
         return new Token(Token.Type.SLASH, "/", filename, pos - 1);
       }
