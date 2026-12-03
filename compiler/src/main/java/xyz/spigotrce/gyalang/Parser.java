@@ -570,7 +570,7 @@ public class Parser {
     switch (token.type()) {
       case INT:
         advance();
-        return new IntLiteral(Integer.parseInt(token.value()));
+        return new IntLiteral(new java.math.BigInteger(token.value()));
       case FLOAT:
         advance();
         return new FloatLiteral(Double.parseDouble(token.value()));

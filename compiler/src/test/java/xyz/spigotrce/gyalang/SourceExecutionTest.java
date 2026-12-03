@@ -33,6 +33,65 @@ class SourceExecutionTest {
     assertEquals("5\n8", executeSource(source, "basic.glg"));
   }
 
+  @Test
+  void intsAreArbitraryPrecision() throws Exception {
+    String source =
+        """
+        class Main:
+            def factorial(n: int) -> int:
+                if n <= 1:
+                    return 1
+                return n * Main.factorial(n - 1)
+
+            def main() -> None:
+                print(Main.factorial(25))
+                print(2147483647 + 1)
+                print(-2147483648 - 1)
+                big: int = 99999999999999999999999999
+                print(big * big)
+                print(big == big, big < big + 1)
+        """;
+    assertEquals(
+        "15511210043330985984000000\n"
+            + "2147483648\n"
+            + "-2147483649\n"
+            + "9999999999999999999999999800000000000000000000000001\n"
+            + "True True",
+        executeSource(source, "bigint.glg"));
+  }
+
+  @Test
+  void divisionAndModuloFloorLikePython() throws Exception {
+    String source =
+        """
+        class Main:
+            def main() -> None:
+                a: int = -7
+                b: int = 2
+                print(a / b, a % b)
+                print(b / a, b % a)
+                print(-7 / 2, -7 % 2, 7 / -2, 7 % -2)
+        """;
+    assertEquals("-4 1\n-1 -5\n-4 1 -4 -1", executeSource(source, "floor.glg"));
+  }
+
+  @Test
+  void intFieldsStartAtZero() throws Exception {
+    String source =
+        """
+        class Counter:
+            def __init__(self: Counter) -> None:
+                self.n: int
+
+        class Main:
+            def main() -> None:
+                c: Counter = Counter()
+                c.n = c.n + 1
+                print(c.n)
+        """;
+    assertEquals("1", executeSource(source, "fielddefault.glg"));
+  }
+
   private String executeSource(String source, String filename) throws Exception {
     Compiler compiler = new Compiler(source, filename);
     Map<String, byte[]> classes = compiler.compile();

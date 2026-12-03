@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigInteger;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -21,7 +22,7 @@ class ExprTest {
   @Test
   void intLiteral() {
     IntLiteral lit = new IntLiteral(42);
-    assertEquals(42, lit.value());
+    assertEquals(BigInteger.valueOf(42), lit.value());
   }
 
   @Test

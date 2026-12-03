@@ -1,5 +1,6 @@
 package xyz.spigotrce.gyalang.optimizer;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
 import xyz.spigotrce.gyalang.ast.Assignment;
@@ -68,40 +69,55 @@ public class ConstantFoldPass implements OptimizationPass {
     if (expr instanceof BinExpr(BinExpr.Op op, Expr left1, Expr right1)) {
       Expr left = foldExpr(left1);
       Expr right = foldExpr(right1);
-      if (left instanceof IntLiteral(int value) && right instanceof IntLiteral(int value2)) {
-        return foldIntBin(op, value, value2);
+      if (left instanceof IntLiteral(BigInteger value)
+          && right instanceof IntLiteral(BigInteger value2)) {
+        Expr result = foldIntBin(op, value, value2);
+        return result != null ? result : new BinExpr(op, left, right);
       }
       if (left instanceof FloatLiteral(double value)
           && right instanceof FloatLiteral(double value1)) {
-        return foldFloatBin(op, value, value1);
+        Expr result = foldFloatBin(op, value, value1);
+        return result != null ? result : new BinExpr(op, left, right);
       }
       return new BinExpr(op, left, right);
     }
     if (expr instanceof UnaryExpr(UnaryExpr.Op op, Expr operand1)) {
       Expr operand = foldExpr(operand1);
-      if (op == UnaryExpr.Op.NEG && operand instanceof IntLiteral(int value)) {
-        return new IntLiteral(-value);
+      if (op == UnaryExpr.Op.NEG && operand instanceof IntLiteral(BigInteger value)) {
+        return new IntLiteral(value.negate());
       }
       return new UnaryExpr(op, operand);
     }
     return expr;
   }
 
-  private Expr foldIntBin(BinExpr.Op op, int left, int right) {
+  private Expr foldIntBin(BinExpr.Op op, BigInteger left, BigInteger right) {
     return switch (op) {
-      case ADD -> new IntLiteral(left + right);
-      case SUB -> new IntLiteral(left - right);
-      case MUL -> new IntLiteral(left * right);
-      case DIV -> right != 0 ? new IntLiteral(left / right) : null;
-      case MOD -> right != 0 ? new IntLiteral(left % right) : null;
-      case EQ -> new BoolLiteral(left == right);
-      case NEQ -> new BoolLiteral(left != right);
-      case LT -> new BoolLiteral(left < right);
-      case GT -> new BoolLiteral(left > right);
-      case LTE -> new BoolLiteral(left <= right);
-      case GTE -> new BoolLiteral(left >= right);
+      case ADD -> new IntLiteral(left.add(right));
+      case SUB -> new IntLiteral(left.subtract(right));
+      case MUL -> new IntLiteral(left.multiply(right));
+      // division and modulo floor (like Python) so that a == (a / b) * b + a % b
+      case DIV -> right.signum() != 0 ? new IntLiteral(floorDiv(left, right)) : null;
+      case MOD -> right.signum() != 0 ? new IntLiteral(floorMod(left, right)) : null;
+      case EQ -> new BoolLiteral(left.compareTo(right) == 0);
+      case NEQ -> new BoolLiteral(left.compareTo(right) != 0);
+      case LT -> new BoolLiteral(left.compareTo(right) < 0);
+      case GT -> new BoolLiteral(left.compareTo(right) > 0);
+      case LTE -> new BoolLiteral(left.compareTo(right) <= 0);
+      case GTE -> new BoolLiteral(left.compareTo(right) >= 0);
       default -> null;
     };
+  }
+
+  private static BigInteger floorDiv(BigInteger a, BigInteger b) {
+    BigInteger[] qr = a.divideAndRemainder(b);
+    boolean adjust = qr[1].signum() != 0 && qr[1].signum() != b.signum();
+    return adjust ? qr[0].subtract(BigInteger.ONE) : qr[0];
+  }
+
+  private static BigInteger floorMod(BigInteger a, BigInteger b) {
+    BigInteger r = a.remainder(b);
+    return r.signum() != 0 && r.signum() != b.signum() ? r.add(b) : r;
   }
 
   private Expr foldFloatBin(BinExpr.Op op, double left, double right) {

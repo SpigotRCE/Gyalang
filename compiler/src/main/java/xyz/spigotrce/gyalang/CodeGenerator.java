@@ -1,5 +1,6 @@
 package xyz.spigotrce.gyalang;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -50,6 +51,11 @@ import xyz.spigotrce.gyalang.ast.WhileStmt;
 public class CodeGenerator {
   private static final String CLASS_PREFIX = "gyalang/generated/";
   private static final String OBJECT = "Ljava/lang/Object;";
+  /** Gyalang's int: arbitrary precision, like Python's. */
+  private static final String BIG = "java/math/BigInteger";
+
+  private static final String BIGINT = "L" + BIG + ";";
+  private static final String RUNTIME = RuntimeBuiltins.CLASS_INTERNAL;
 
   private static final String STRING_TYPE = "Ljava/lang/String;";
 
@@ -236,7 +242,7 @@ public class CodeGenerator {
 
     FuncDef constructor = findMethod(clazz, "__init__");
     if (constructor == null) {
-      emitDefaultConstructor(cw);
+      emitDefaultConstructor(cw, internalName(clazz.name()), fields);
     } else {
       emitFunction(cw, scope, clazz, constructor, true);
     }
@@ -250,11 +256,23 @@ public class CodeGenerator {
     return cw.toByteArray();
   }
 
-  private void emitDefaultConstructor(ClassWriter cw) {
+  /** int fields start at 0, as the JVM's own int fields did before ints became BigIntegers. */
+  private void emitIntFieldDefaults(MethodVisitor mv, String internal, Map<String, String> fields) {
+    for (Map.Entry<String, String> field : fields.entrySet()) {
+      if (BIGINT.equals(field.getValue())) {
+        mv.visitVarInsn(Opcodes.ALOAD, 0);
+        mv.visitFieldInsn(Opcodes.GETSTATIC, BIG, "ZERO", BIGINT);
+        mv.visitFieldInsn(Opcodes.PUTFIELD, internal, field.getKey(), BIGINT);
+      }
+    }
+  }
+
+  private void emitDefaultConstructor(ClassWriter cw, String internal, Map<String, String> fields) {
     MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
     mv.visitCode();
     mv.visitVarInsn(Opcodes.ALOAD, 0);
     mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+    emitIntFieldDefaults(mv, internal, fields);
     mv.visitInsn(Opcodes.RETURN);
     mv.visitMaxs(0, 0);
     mv.visitEnd();
@@ -300,6 +318,7 @@ public class CodeGenerator {
       if (isConstructor) {
         mv.visitVarInsn(Opcodes.ALOAD, 0);
         mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        emitIntFieldDefaults(mv, internal, fields);
       }
     }
     int paramStart = (isConstructor || isInstance) ? 1 : 0;
@@ -406,7 +425,8 @@ public class CodeGenerator {
       // store the type's default so the local's type is defined (JVM verifier requires it)
       switch (desc) {
         case "D" -> mv.visitInsn(Opcodes.DCONST_0);
-        case "I", "Z" -> mv.visitInsn(Opcodes.ICONST_0);
+        case "Z" -> mv.visitInsn(Opcodes.ICONST_0);
+        case BIGINT -> mv.visitFieldInsn(Opcodes.GETSTATIC, BIG, "ZERO", BIGINT);
         default -> mv.visitInsn(Opcodes.ACONST_NULL);
       }
       store(mv, slot);
@@ -424,19 +444,15 @@ public class CodeGenerator {
       return; // declaration without initializer: JVM field defaults apply
     }
     String receiverType = typeOf(mv, ctx, frame, scope, fields, setAttr.receiver());
-    String internal = internalName(classOf(receiverType));
+    String receiverClass = classOf(receiverType);
+    String internal = internalName(receiverClass);
+    // the field belongs to the receiver's class, not necessarily the class being compiled
+    String fieldDesc =
+        scope.fields.get(receiverClass).getOrDefault(setAttr.name(), OBJECT);
     emitExpr(mv, ctx, frame, scope, fields, setAttr.receiver());
     emitExpr(mv, ctx, frame, scope, fields, setAttr.value());
-    convert(
-        mv,
-        ctx,
-        frame,
-        scope,
-        fields,
-        setAttr.value(),
-        fields.getOrDefault(setAttr.name(), OBJECT));
-    mv.visitFieldInsn(
-        Opcodes.PUTFIELD, internal, setAttr.name(), fields.getOrDefault(setAttr.name(), OBJECT));
+    convert(mv, ctx, frame, scope, fields, setAttr.value(), fieldDesc);
+    mv.visitFieldInsn(Opcodes.PUTFIELD, internal, setAttr.name(), fieldDesc);
   }
 
   private void emitExprStmt(
@@ -588,7 +604,9 @@ public class CodeGenerator {
     LocalVar index = allocateLocal(frame, "__for_index_" + frame.nextSlot, "I");
     LocalVar item =
         allocateLocal(
-            frame, forStmt.variable(), forStmt.type() == null ? "I" : descriptorFor(forStmt.type()));
+            frame,
+            forStmt.variable(),
+            forStmt.type() == null ? BIGINT : descriptorFor(forStmt.type()));
 
     emitRangeCall(mv, ctx, frame, scope, fields, (CallExpr) forStmt.iterable());
     store(mv, arr);
@@ -605,6 +623,11 @@ public class CodeGenerator {
     load(mv, arr);
     load(mv, index);
     mv.visitInsn(Opcodes.IALOAD);
+    if (BIGINT.equals(item.desc)) {
+      emitIntToBig(mv);
+    } else if ("D".equals(item.desc)) {
+      mv.visitInsn(Opcodes.I2D);
+    }
     store(mv, item);
     emitBlock(mv, ctx, frame, scope, fields, forStmt.body());
     load(mv, index);
@@ -631,27 +654,34 @@ public class CodeGenerator {
     requireArityIn(call, "range", 1, 3);
     int n = call.arguments().size();
     List<Expr> args = call.arguments();
+    // range() materializes a JVM int[], so its bounds must fit in an int (checked at run time)
     if (n == 1) {
       mv.visitInsn(Opcodes.ICONST_0);
-      emitExpr(mv, ctx, frame, scope, fields, args.getFirst());
-      convert(mv, ctx, frame, scope, fields, args.getFirst(), "I");
+      emitRangeArg(mv, ctx, frame, scope, fields, args.getFirst());
       mv.visitInsn(Opcodes.ICONST_1);
     } else if (n == 2) {
-      emitExpr(mv, ctx, frame, scope, fields, args.get(0));
-      convert(mv, ctx, frame, scope, fields, args.get(0), "I");
-      emitExpr(mv, ctx, frame, scope, fields, args.get(1));
-      convert(mv, ctx, frame, scope, fields, args.get(1), "I");
+      emitRangeArg(mv, ctx, frame, scope, fields, args.get(0));
+      emitRangeArg(mv, ctx, frame, scope, fields, args.get(1));
       mv.visitInsn(Opcodes.ICONST_1);
     } else {
-      emitExpr(mv, ctx, frame, scope, fields, args.get(0));
-      convert(mv, ctx, frame, scope, fields, args.get(0), "I");
-      emitExpr(mv, ctx, frame, scope, fields, args.get(1));
-      convert(mv, ctx, frame, scope, fields, args.get(1), "I");
-      emitExpr(mv, ctx, frame, scope, fields, args.get(2));
-      convert(mv, ctx, frame, scope, fields, args.get(2), "I");
+      emitRangeArg(mv, ctx, frame, scope, fields, args.get(0));
+      emitRangeArg(mv, ctx, frame, scope, fields, args.get(1));
+      emitRangeArg(mv, ctx, frame, scope, fields, args.get(2));
     }
     mv.visitMethodInsn(
         Opcodes.INVOKESTATIC, RuntimeBuiltins.CLASS_INTERNAL, "range", "(III)[I", false);
+  }
+
+  private void emitRangeArg(
+      MethodVisitor mv,
+      MethodCtx ctx,
+      MethodFrame frame,
+      ProgramScope scope,
+      Map<String, String> fields,
+      Expr arg) {
+    emitExpr(mv, ctx, frame, scope, fields, arg);
+    convert(mv, ctx, frame, scope, fields, arg, BIGINT);
+    emitBigToInt(mv);
   }
 
   private int requireArityIn(CallExpr call, String name, int min, int max) {
@@ -713,6 +743,10 @@ public class CodeGenerator {
         mv.visitInsn(Opcodes.DCONST_0);
         mv.visitInsn(Opcodes.DRETURN);
       }
+      case BIGINT -> {
+        mv.visitFieldInsn(Opcodes.GETSTATIC, BIG, "ZERO", BIGINT);
+        mv.visitInsn(Opcodes.ARETURN);
+      }
       case "V" -> mv.visitInsn(Opcodes.RETURN);
       default -> {
         mv.visitInsn(Opcodes.ACONST_NULL);
@@ -738,7 +772,11 @@ public class CodeGenerator {
       Expr condition,
       Label falseLabel) {
     String type = typeOf(mv, ctx, frame, scope, fields, condition);
-    if (isPrimitiveNumeric(type) || type.equals("Z")) {
+    if (BIGINT.equals(type)) {
+      emitExpr(mv, ctx, frame, scope, fields, condition);
+      emitTruth(mv, type);
+      mv.visitJumpInsn(Opcodes.IFEQ, falseLabel);
+    } else if (isPrimitiveNumeric(type) || type.equals("Z")) {
       emitExpr(mv, ctx, frame, scope, fields, condition);
       mv.visitJumpInsn(Opcodes.IFEQ, falseLabel);
     } else {
@@ -756,7 +794,7 @@ public class CodeGenerator {
       Map<String, String> fields,
       Expr expr) {
     switch (expr) {
-      case IntLiteral(int value1) -> emitIntConstant(mv, value1);
+      case IntLiteral(BigInteger value1) -> emitBigConstant(mv, value1);
       case FloatLiteral(double value) -> emitFloatConstant(mv, value);
       case StringLiteral(String value) -> mv.visitLdcInsn(value);
       case BoolLiteral(boolean value) -> mv.visitInsn(value ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
@@ -787,12 +825,13 @@ public class CodeGenerator {
       Map<String, String> fields,
       GetAttr getAttr) {
     String receiverType = typeOf(mv, ctx, frame, scope, fields, getAttr.receiver());
+    String receiverClass = classOf(receiverType);
     emitExpr(mv, ctx, frame, scope, fields, getAttr.receiver());
     mv.visitFieldInsn(
         Opcodes.GETFIELD,
-        internalName(classOf(receiverType)),
+        internalName(receiverClass),
         getAttr.name(),
-        fields.getOrDefault(getAttr.name(), OBJECT));
+        scope.fields.get(receiverClass).getOrDefault(getAttr.name(), OBJECT));
   }
 
   private void emitIntConstant(MethodVisitor mv, int value) {
@@ -804,6 +843,56 @@ public class CodeGenerator {
       mv.visitIntInsn(Opcodes.SIPUSH, value);
     } else {
       mv.visitLdcInsn(value);
+    }
+  }
+
+  /** Pushes a Gyalang int (a BigInteger) onto the stack. */
+  private void emitBigConstant(MethodVisitor mv, BigInteger value) {
+    if (value.equals(BigInteger.ZERO)) {
+      mv.visitFieldInsn(Opcodes.GETSTATIC, BIG, "ZERO", BIGINT);
+    } else if (value.equals(BigInteger.ONE)) {
+      mv.visitFieldInsn(Opcodes.GETSTATIC, BIG, "ONE", BIGINT);
+    } else if (value.equals(BigInteger.TEN)) {
+      mv.visitFieldInsn(Opcodes.GETSTATIC, BIG, "TEN", BIGINT);
+    } else if (value.bitLength() < 64) {
+      mv.visitLdcInsn(value.longValue());
+      mv.visitMethodInsn(Opcodes.INVOKESTATIC, BIG, "valueOf", "(J)" + BIGINT, false);
+    } else {
+      mv.visitTypeInsn(Opcodes.NEW, BIG);
+      mv.visitInsn(Opcodes.DUP);
+      mv.visitLdcInsn(value.toString());
+      mv.visitMethodInsn(Opcodes.INVOKESPECIAL, BIG, "<init>", "(Ljava/lang/String;)V", false);
+    }
+  }
+
+  /** Converts the JVM int on top of the stack into a Gyalang int. */
+  private void emitIntToBig(MethodVisitor mv) {
+    mv.visitInsn(Opcodes.I2L);
+    mv.visitMethodInsn(Opcodes.INVOKESTATIC, BIG, "valueOf", "(J)" + BIGINT, false);
+  }
+
+  /** Converts a Gyalang int on top of the stack into a JVM int (throws if it does not fit). */
+  private void emitBigToInt(MethodVisitor mv) {
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "intValueExact", "()I", false);
+  }
+
+  /** Turns the value on top of the stack (of the given type) into a Gyalang int. */
+  private void emitToBig(MethodVisitor mv, String from) {
+    if (BIGINT.equals(from)) {
+      return;
+    }
+    if ("I".equals(from) || "Z".equals(from)) {
+      emitIntToBig(mv);
+    } else {
+      // untyped value (varargs element, obj field...): coerce at run time
+      mv.visitMethodInsn(Opcodes.INVOKESTATIC, RUNTIME, "toBig", "(Ljava/lang/Object;)" + BIGINT, false);
+    }
+  }
+
+  /** Reduces the value on top of the stack to a JVM int that is zero exactly when it is falsy. */
+  private void emitTruth(MethodVisitor mv, String type) {
+    if (BIGINT.equals(type)) {
+      mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "signum", "()I", false);
     }
   }
 
@@ -897,16 +986,32 @@ public class CodeGenerator {
             default -> throw new UnsupportedOperationException(bin.op().name());
           });
     } else {
-      mv.visitInsn(
-          switch (bin.op()) {
-            case ADD -> Opcodes.IADD;
-            case SUB -> Opcodes.ISUB;
-            case MUL -> Opcodes.IMUL;
-            case DIV -> Opcodes.IDIV;
-            case MOD -> Opcodes.IREM;
-            default -> throw new UnsupportedOperationException(bin.op().name());
-          });
+      // arbitrary-precision ints; / and % floor like Python
+      switch (bin.op()) {
+        case ADD -> emitBigCall(mv, "add");
+        case SUB -> emitBigCall(mv, "subtract");
+        case MUL -> emitBigCall(mv, "multiply");
+        case DIV ->
+            mv.visitMethodInsn(
+                Opcodes.INVOKESTATIC,
+                RUNTIME,
+                "floordiv",
+                "(" + BIGINT + BIGINT + ")" + BIGINT,
+                false);
+        case MOD ->
+            mv.visitMethodInsn(
+                Opcodes.INVOKESTATIC,
+                RUNTIME,
+                "floormod",
+                "(" + BIGINT + BIGINT + ")" + BIGINT,
+                false);
+        default -> throw new UnsupportedOperationException(bin.op().name());
+      }
     }
+  }
+
+  private void emitBigCall(MethodVisitor mv, String method) {
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, method, "(" + BIGINT + ")" + BIGINT, false);
   }
 
   private void emitNumericOperand(
@@ -919,16 +1024,15 @@ public class CodeGenerator {
       boolean floatOp) {
     String t = typeOf(mv, ctx, frame, scope, fields, operand);
     emitExpr(mv, ctx, frame, scope, fields, operand);
-    if (isObjectType(t)) {
+    if (!floatOp) {
+      emitToBig(mv, t);
+    } else if (BIGINT.equals(t)) {
+      mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "doubleValue", "()D", false);
+    } else if (isObjectType(t)) {
       // obj-typed locals hold boxed numbers; unbox before arithmetic
       mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Number");
-      mv.visitMethodInsn(
-          Opcodes.INVOKEVIRTUAL,
-          "java/lang/Number",
-          floatOp ? "doubleValue" : "intValue",
-          floatOp ? "()D" : "()I",
-          false);
-    } else if (floatOp && "I".equals(t)) {
+      mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Number", "doubleValue", "()D", false);
+    } else if ("I".equals(t) || "Z".equals(t)) {
       mv.visitInsn(Opcodes.I2D);
     }
   }
@@ -944,7 +1048,14 @@ public class CodeGenerator {
     String rightType = typeOf(mv, ctx, frame, scope, fields, bin.right());
     boolean floatOp = "D".equals(leftType) || "D".equals(rightType);
     boolean equality = bin.op() == BinExpr.Op.EQ || bin.op() == BinExpr.Op.NEQ;
-    boolean objectEq = equality && (isObjectType(leftType) || isObjectType(rightType));
+    // ints are BigIntegers: compare them by value (never by reference)
+    boolean numeric =
+        isNumericish(leftType)
+            && isNumericish(rightType)
+            && (BIGINT.equals(leftType) || BIGINT.equals(rightType) || floatOp)
+            && !(bin.left() instanceof NoneLiteral)
+            && !(bin.right() instanceof NoneLiteral);
+    boolean objectEq = equality && !numeric && (isObjectType(leftType) || isObjectType(rightType));
 
     Label trueLabel = new Label();
     Label end = new Label();
@@ -954,37 +1065,31 @@ public class CodeGenerator {
       emitExpr(mv, ctx, frame, scope, fields, bin.right());
       mv.visitJumpInsn(
           bin.op() == BinExpr.Op.EQ ? Opcodes.IF_ACMPEQ : Opcodes.IF_ACMPNE, trueLabel);
+    } else if (equality && !numeric) {
+      // plain JVM ints / booleans
+      emitNumericOperand(mv, ctx, frame, scope, fields, bin.left(), false);
+      emitNumericOperand(mv, ctx, frame, scope, fields, bin.right(), false);
+      mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "compareTo", "(" + BIGINT + ")I", false);
+      mv.visitJumpInsn(bin.op() == BinExpr.Op.EQ ? Opcodes.IFEQ : Opcodes.IFNE, trueLabel);
     } else {
       emitNumericOperand(mv, ctx, frame, scope, fields, bin.left(), floatOp);
       emitNumericOperand(mv, ctx, frame, scope, fields, bin.right(), floatOp);
-      if (equality && floatOp) {
+      if (floatOp) {
         mv.visitInsn(Opcodes.DCMPL);
-        mv.visitJumpInsn(bin.op() == BinExpr.Op.EQ ? Opcodes.IFEQ : Opcodes.IFNE, trueLabel);
-      } else if (equality) {
-        mv.visitJumpInsn(
-            bin.op() == BinExpr.Op.EQ ? Opcodes.IF_ICMPEQ : Opcodes.IF_ICMPNE, trueLabel);
-      } else if (floatOp) {
-        mv.visitInsn(Opcodes.DCMPL);
-        mv.visitJumpInsn(
-            switch (bin.op()) {
-              case LT -> Opcodes.IFLT;
-              case GT -> Opcodes.IFGT;
-              case LTE -> Opcodes.IFLE;
-              case GTE -> Opcodes.IFGE;
-              default -> throw new UnsupportedOperationException(bin.op().name());
-            },
-            trueLabel);
       } else {
-        mv.visitJumpInsn(
-            switch (bin.op()) {
-              case LT -> Opcodes.IF_ICMPLT;
-              case GT -> Opcodes.IF_ICMPGT;
-              case LTE -> Opcodes.IF_ICMPLE;
-              case GTE -> Opcodes.IF_ICMPGE;
-              default -> throw new UnsupportedOperationException(bin.op().name());
-            },
-            trueLabel);
+        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "compareTo", "(" + BIGINT + ")I", false);
       }
+      mv.visitJumpInsn(
+          switch (bin.op()) {
+            case EQ -> Opcodes.IFEQ;
+            case NEQ -> Opcodes.IFNE;
+            case LT -> Opcodes.IFLT;
+            case GT -> Opcodes.IFGT;
+            case LTE -> Opcodes.IFLE;
+            case GTE -> Opcodes.IFGE;
+            default -> throw new UnsupportedOperationException(bin.op().name());
+          },
+          trueLabel);
     }
 
     mv.visitInsn(Opcodes.ICONST_0);
@@ -992,6 +1097,14 @@ public class CodeGenerator {
     mv.visitLabel(trueLabel);
     mv.visitInsn(Opcodes.ICONST_1);
     mv.visitLabel(end);
+  }
+
+  private boolean isNumericish(String type) {
+    return BIGINT.equals(type)
+        || "D".equals(type)
+        || "I".equals(type)
+        || "Z".equals(type)
+        || OBJECT.equals(type);
   }
 
   private void emitLogical(
@@ -1006,8 +1119,15 @@ public class CodeGenerator {
     Label end = new Label();
 
     emitExpr(mv, ctx, frame, scope, fields, bin.left());
+    emitTruth(mv, typeOf(mv, ctx, frame, scope, fields, bin.left()));
     mv.visitJumpInsn(isAnd ? Opcodes.IFEQ : Opcodes.IFNE, shortcut);
     emitExpr(mv, ctx, frame, scope, fields, bin.right());
+    String rightType = typeOf(mv, ctx, frame, scope, fields, bin.right());
+    if (BIGINT.equals(rightType)) {
+      emitTruth(mv, rightType); // -1, 0, 1
+      mv.visitInsn(Opcodes.DUP);
+      mv.visitInsn(Opcodes.IMUL); // -> 0 or 1
+    }
     mv.visitJumpInsn(Opcodes.GOTO, end);
 
     mv.visitLabel(shortcut);
@@ -1026,6 +1146,7 @@ public class CodeGenerator {
       Label trueLabel = new Label();
       Label end = new Label();
       emitExpr(mv, ctx, frame, scope, fields, unary.operand());
+      emitTruth(mv, typeOf(mv, ctx, frame, scope, fields, unary.operand()));
       mv.visitJumpInsn(Opcodes.IFEQ, trueLabel);
       mv.visitInsn(Opcodes.ICONST_0);
       mv.visitJumpInsn(Opcodes.GOTO, end);
@@ -1035,7 +1156,12 @@ public class CodeGenerator {
     } else if (unary.op() == UnaryExpr.Op.NEG) {
       String type = typeOf(mv, ctx, frame, scope, fields, unary.operand());
       emitExpr(mv, ctx, frame, scope, fields, unary.operand());
-      mv.visitInsn("D".equals(type) ? Opcodes.DNEG : Opcodes.INEG);
+      if ("D".equals(type)) {
+        mv.visitInsn(Opcodes.DNEG);
+      } else {
+        emitToBig(mv, type);
+        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "negate", "()" + BIGINT, false);
+      }
     } else {
       throw new UnsupportedOperationException(unary.op().name());
     }
@@ -1216,6 +1342,7 @@ public class CodeGenerator {
             "len",
             "(Ljava/lang/String;)I",
             false);
+        emitIntToBig(mv);
       }
       case "int" -> {
         requireArity(call, "int", 1);
@@ -1225,7 +1352,7 @@ public class CodeGenerator {
             Opcodes.INVOKESTATIC,
             RuntimeBuiltins.CLASS_INTERNAL,
             "int",
-            "(Ljava/lang/Object;)I",
+            "(Ljava/lang/Object;)" + BIGINT,
             false);
       }
       case "float" -> {
@@ -1270,9 +1397,8 @@ public class CodeGenerator {
           mv.visitMethodInsn(
               Opcodes.INVOKESTATIC, RuntimeBuiltins.CLASS_INTERNAL, "abs", "(D)D", false);
         } else {
-          convert(mv, ctx, frame, scope, fields, call.arguments().getFirst(), "I");
-          mv.visitMethodInsn(
-              Opcodes.INVOKESTATIC, RuntimeBuiltins.CLASS_INTERNAL, "abs", "(I)I", false);
+          convert(mv, ctx, frame, scope, fields, call.arguments().getFirst(), BIGINT);
+          mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "abs", "()" + BIGINT, false);
         }
       }
       case "min", "max" -> {
@@ -1280,19 +1406,24 @@ public class CodeGenerator {
         boolean f =
             isFloatArg(mv, ctx, frame, scope, fields, call)
                 || isFloatArgAt(mv, ctx, frame, scope, fields, call, 1);
-        String desc = f ? "(DD)D" : "(II)I";
+        String operandType = f ? "D" : BIGINT;
         emitExpr(mv, ctx, frame, scope, fields, call.arguments().get(0));
-        convert(mv, ctx, frame, scope, fields, call.arguments().get(0), f ? "D" : "I");
+        convert(mv, ctx, frame, scope, fields, call.arguments().get(0), operandType);
         emitExpr(mv, ctx, frame, scope, fields, call.arguments().get(1));
-        convert(mv, ctx, frame, scope, fields, call.arguments().get(1), f ? "D" : "I");
-        mv.visitMethodInsn(
-            Opcodes.INVOKESTATIC, RuntimeBuiltins.CLASS_INTERNAL, callee, desc, false);
+        convert(mv, ctx, frame, scope, fields, call.arguments().get(1), operandType);
+        if (f) {
+          mv.visitMethodInsn(
+              Opcodes.INVOKESTATIC, RuntimeBuiltins.CLASS_INTERNAL, callee, "(DD)D", false);
+        } else {
+          mv.visitMethodInsn(
+              Opcodes.INVOKEVIRTUAL, BIG, callee, "(" + BIGINT + ")" + BIGINT, false);
+        }
       }
       case "sqrt", "round" -> {
         requireArity(call, callee, 1);
         emitExpr(mv, ctx, frame, scope, fields, call.arguments().getFirst());
         convert(mv, ctx, frame, scope, fields, call.arguments().getFirst(), "D");
-        String desc = "sqrt".equals(callee) ? "(D)D" : "(D)I";
+        String desc = "sqrt".equals(callee) ? "(D)D" : "(D)" + BIGINT;
         mv.visitMethodInsn(
             Opcodes.INVOKESTATIC, RuntimeBuiltins.CLASS_INTERNAL, callee, desc, false);
       }
@@ -1301,7 +1432,7 @@ public class CodeGenerator {
         requireArity(call, "sum", 1);
         emitExpr(mv, ctx, frame, scope, fields, call.arguments().getFirst());
         mv.visitMethodInsn(
-            Opcodes.INVOKESTATIC, RuntimeBuiltins.CLASS_INTERNAL, "sum", "([I)I", false);
+            Opcodes.INVOKESTATIC, RuntimeBuiltins.CLASS_INTERNAL, "sum", "([I)" + BIGINT, false);
       }
       case "ord" -> {
         requireArity(call, "ord", 1);
@@ -1313,11 +1444,13 @@ public class CodeGenerator {
             "ord",
             "(Ljava/lang/String;)I",
             false);
+        emitIntToBig(mv);
       }
       case "chr" -> {
         requireArity(call, "chr", 1);
         emitExpr(mv, ctx, frame, scope, fields, call.arguments().getFirst());
-        convert(mv, ctx, frame, scope, fields, call.arguments().getFirst(), "I");
+        convert(mv, ctx, frame, scope, fields, call.arguments().getFirst(), BIGINT);
+        emitBigToInt(mv);
         mv.visitMethodInsn(
             Opcodes.INVOKESTATIC,
             RuntimeBuiltins.CLASS_INTERNAL,
@@ -1471,7 +1604,7 @@ public class CodeGenerator {
 
   private String descriptorFor(String type) {
     return switch (type) {
-      case "int" -> "I";
+      case "int" -> BIGINT;
       case "float" -> "D";
       case "str" -> "Ljava/lang/String;";
       case "bool" -> "Z";
@@ -1491,7 +1624,7 @@ public class CodeGenerator {
 
   private String literalDesc(Expr expr) {
     if (expr instanceof IntLiteral) {
-      return "I";
+      return BIGINT;
     }
     if (expr instanceof FloatLiteral) {
       return "D";
@@ -1529,7 +1662,7 @@ public class CodeGenerator {
       Map<String, String> fields,
       Expr expr) {
     if (expr instanceof IntLiteral) {
-      return "I";
+      return BIGINT;
     }
     if (expr instanceof FloatLiteral) {
       return "D";
@@ -1564,7 +1697,7 @@ public class CodeGenerator {
         return STRING_TYPE;
       }
       boolean floatOp = "D".equals(leftType) || "D".equals(rightType);
-      return floatOp ? "D" : "I";
+      return floatOp ? "D" : BIGINT;
     }
     if (expr instanceof UnaryExpr(UnaryExpr.Op op, Expr operand)) {
       return op == UnaryExpr.Op.NOT ? "Z" : typeOf(mv, ctx, frame, scope, fields, operand);
@@ -1575,12 +1708,12 @@ public class CodeGenerator {
           return "L" + internalName(callee) + ";";
         }
         return switch (callee) {
-          case "len", "int", "round", "ord", "sum" -> "I";
+          case "len", "int", "round", "ord", "sum" -> BIGINT;
           case "float", "sqrt" -> "D";
           case "str", "input", "chr" -> "Ljava/lang/String;";
           case "bool" -> "Z";
           case "range" -> "[I";
-          case "abs", "min", "max" -> isFloatArg(mv, ctx, frame, scope, fields, call) ? "D" : "I";
+          case "abs", "min", "max" -> isFloatArg(mv, ctx, frame, scope, fields, call) ? "D" : BIGINT;
           default -> OBJECT;
         };
       }
@@ -1672,15 +1805,20 @@ public class CodeGenerator {
       case OBJECT -> {
         // already an object reference
       }
-      case "I" ->
+      case BIGINT ->
+          // a Gyalang int stored in an untyped slot (e.g. a varargs element)
           mv.visitMethodInsn(
-              Opcodes.INVOKEVIRTUAL, "java/lang/Integer", "intValue", "()I", false);
-      case "D" ->
-          mv.visitMethodInsn(
-              Opcodes.INVOKEVIRTUAL, "java/lang/Double", "doubleValue", "()D", false);
-      case "Z" ->
-          mv.visitMethodInsn(
-              Opcodes.INVOKEVIRTUAL, "java/lang/Boolean", "booleanValue", "()Z", false);
+              Opcodes.INVOKESTATIC, RUNTIME, "toBig", "(Ljava/lang/Object;)" + BIGINT, false);
+      case "D" -> {
+        mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Double");
+        mv.visitMethodInsn(
+            Opcodes.INVOKEVIRTUAL, "java/lang/Double", "doubleValue", "()D", false);
+      }
+      case "Z" -> {
+        mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Boolean");
+        mv.visitMethodInsn(
+            Opcodes.INVOKEVIRTUAL, "java/lang/Boolean", "booleanValue", "()Z", false);
+      }
       default -> {
         if (target.startsWith("L") && target.endsWith(";")) {
           mv.visitTypeInsn(Opcodes.CHECKCAST, target.substring(1, target.length() - 1));
@@ -1736,8 +1874,16 @@ public class CodeGenerator {
       mv.visitInsn(Opcodes.I2D);
       return;
     }
+    if (BIGINT.equals(from) && "D".equals(target)) {
+      mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "doubleValue", "()D", false);
+      return;
+    }
     if (target.equals(OBJECT)) {
       boxPrimitive(mv, from);
+      return;
+    }
+    if (BIGINT.equals(target) && (OBJECT.equals(from) || "I".equals(from) || "Z".equals(from))) {
+      emitToBig(mv, from);
       return;
     }
     throw new UnsupportedOperationException("Cannot convert " + from + " to " + target);

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigInteger;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import xyz.spigotrce.gyalang.ast.Assignment;
@@ -83,11 +84,21 @@ class ParserTest {
   }
 
   @Test
+  void parsesIntegerLiteralsBeyondLongRange() {
+    Block body = mainBody(main("x: int = 123456789012345678901234567890"));
+    VarDecl decl = assertInstanceOf(VarDecl.class, body.statements().getFirst());
+    assertEquals(
+        new BigInteger("123456789012345678901234567890"),
+        assertInstanceOf(IntLiteral.class, decl.value()).value());
+  }
+
+  @Test
   void parsesAssignment() {
     Block body = mainBody(main("x: int = 42"));
     VarDecl decl = assertInstanceOf(VarDecl.class, body.statements().getFirst());
     assertEquals("x", decl.name());
-    assertEquals(42, assertInstanceOf(IntLiteral.class, decl.value()).value());
+    assertEquals(
+        BigInteger.valueOf(42), assertInstanceOf(IntLiteral.class, decl.value()).value());
   }
 
   @Test
@@ -323,7 +334,8 @@ class ParserTest {
     VarDecl decl = assertInstanceOf(VarDecl.class, body.statements().getFirst());
     assertEquals("a", decl.name());
     assertEquals("int", decl.type());
-    assertEquals(1, assertInstanceOf(IntLiteral.class, decl.value()).value());
+    assertEquals(
+        BigInteger.ONE, assertInstanceOf(IntLiteral.class, decl.value()).value());
   }
 
   @Test
@@ -385,7 +397,8 @@ class ParserTest {
     assertEquals("self", assertInstanceOf(Identifier.class, set.receiver()).name());
     assertEquals("count", set.name());
     assertEquals("int", set.type());
-    assertEquals(0, assertInstanceOf(IntLiteral.class, set.value()).value());
+    assertEquals(
+        BigInteger.ZERO, assertInstanceOf(IntLiteral.class, set.value()).value());
   }
 
   @Test

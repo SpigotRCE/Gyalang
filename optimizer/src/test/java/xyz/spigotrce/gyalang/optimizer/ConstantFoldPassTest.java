@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigInteger;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import xyz.spigotrce.gyalang.ast.Assignment;
@@ -31,7 +32,56 @@ class ConstantFoldPassTest {
     Program result = pass.run(input);
     Expr folded = printedValue(result.statements().getFirst());
     assertInstanceOf(IntLiteral.class, folded);
-    assertEquals(5, ((IntLiteral) folded).value());
+    assertEquals(BigInteger.valueOf(5), ((IntLiteral) folded).value());
+  }
+
+  @Test
+  void foldsIntegersBeyondLongRange() {
+    Program input =
+        new Program(
+            List.of(
+                printStmt(
+                    new BinExpr(
+                        BinExpr.Op.ADD, new IntLiteral(Long.MAX_VALUE), new IntLiteral(1)))));
+    Expr folded = printedValue(pass.run(input).statements().getFirst());
+    assertEquals(
+        new BigInteger("9223372036854775808"), ((IntLiteral) folded).value());
+  }
+
+  @Test
+  void foldsDivisionAndModuloLikePython() {
+    Expr div =
+        printedValue(
+            pass.run(
+                    new Program(
+                        List.of(
+                            printStmt(
+                                new BinExpr(
+                                    BinExpr.Op.DIV, new IntLiteral(-7), new IntLiteral(2))))))
+                .statements()
+                .getFirst());
+    Expr mod =
+        printedValue(
+            pass.run(
+                    new Program(
+                        List.of(
+                            printStmt(
+                                new BinExpr(
+                                    BinExpr.Op.MOD, new IntLiteral(-7), new IntLiteral(2))))))
+                .statements()
+                .getFirst());
+    assertEquals(BigInteger.valueOf(-4), ((IntLiteral) div).value());
+    assertEquals(BigInteger.ONE, ((IntLiteral) mod).value());
+  }
+
+  @Test
+  void leavesConstantDivisionByZeroUnfolded() {
+    Program input =
+        new Program(
+            List.of(
+                printStmt(new BinExpr(BinExpr.Op.DIV, new IntLiteral(1), new IntLiteral(0)))));
+    Expr result = printedValue(pass.run(input).statements().getFirst());
+    assertInstanceOf(BinExpr.class, result);
   }
 
   private static Stmt printStmt(Expr value) {
@@ -56,7 +106,7 @@ class ConstantFoldPassTest {
     Program result = pass.run(input);
     Expr folded = printedValue(result.statements().getFirst());
     assertInstanceOf(IntLiteral.class, folded);
-    assertEquals(9, ((IntLiteral) folded).value());
+    assertEquals(BigInteger.valueOf(9), ((IntLiteral) folded).value());
   }
 
   @Test
@@ -86,7 +136,7 @@ class ConstantFoldPassTest {
     Program result = pass.run(input);
     Expr folded = printedValue(result.statements().getFirst());
     assertInstanceOf(IntLiteral.class, folded);
-    assertEquals(-7, ((IntLiteral) folded).value());
+    assertEquals(BigInteger.valueOf(-7), ((IntLiteral) folded).value());
   }
 
   @Test
@@ -106,6 +156,6 @@ class ConstantFoldPassTest {
     Program result = pass.run(input);
     Assignment folded = (Assignment) result.statements().getFirst();
     assertInstanceOf(IntLiteral.class, folded.value());
-    assertEquals(12, ((IntLiteral) folded.value()).value());
+    assertEquals(BigInteger.valueOf(12), ((IntLiteral) folded.value()).value());
   }
 }

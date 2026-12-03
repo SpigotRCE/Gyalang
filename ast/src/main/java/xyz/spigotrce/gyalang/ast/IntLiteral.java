@@ -1,3 +1,10 @@
 package xyz.spigotrce.gyalang.ast;
 
-public record IntLiteral(int value) implements Expr {}
+import java.math.BigInteger;
+
+/** An integer literal. Gyalang ints are arbitrary precision, like Python's. */
+public record IntLiteral(BigInteger value) implements Expr {
+  public IntLiteral(long value) {
+    this(BigInteger.valueOf(value));
+  }
+}

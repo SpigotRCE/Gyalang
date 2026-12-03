@@ -14,6 +14,8 @@ import org.objectweb.asm.Opcodes;
  */
 class RuntimeBuiltins {
   static final String CLASS_INTERNAL = "xyz/spigotrce/gyalang/runtime/Builtins";
+  private static final String BIG = "java/math/BigInteger";
+  private static final String BIG_DESC = "L" + BIG + ";";
 
   private RuntimeBuiltins() {}
 
@@ -28,6 +30,9 @@ class RuntimeBuiltins {
         null);
 
     emitStringify(cw);
+    emitToBig(cw);
+    emitFloorDiv(cw);
+    emitFloorMod(cw);
     emitPrint(cw);
     emitInput(cw);
     emitLen(cw);
@@ -252,11 +257,57 @@ class RuntimeBuiltins {
   }
 
   private static void emitInt(ClassWriter cw) {
-    // int int(Object value) { return Integer.parseInt(String.valueOf(value)); }
+    // BigInteger int(Object v) {
+    //   if (v instanceof BigInteger) return (BigInteger) v;
+    //   if (v instanceof Double) return new BigDecimal(((Double) v).doubleValue()).toBigInteger();
+    //   if (v instanceof Boolean) return toBig(v);
+    //   return new BigInteger(String.valueOf(v).trim());
+    // }
     MethodVisitor mv =
         cw.visitMethod(
-            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "int", "(Ljava/lang/Object;)I", null, null);
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+            "int",
+            "(Ljava/lang/Object;)" + BIG_DESC,
+            null,
+            null);
     mv.visitCode();
+    Label notBig = new Label();
+    Label notDouble = new Label();
+    Label notBool = new Label();
+
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.INSTANCEOF, BIG);
+    mv.visitJumpInsn(Opcodes.IFEQ, notBig);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.CHECKCAST, BIG);
+    mv.visitInsn(Opcodes.ARETURN);
+
+    mv.visitLabel(notBig);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.INSTANCEOF, "java/lang/Double");
+    mv.visitJumpInsn(Opcodes.IFEQ, notDouble);
+    mv.visitTypeInsn(Opcodes.NEW, "java/math/BigDecimal");
+    mv.visitInsn(Opcodes.DUP);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Double");
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Double", "doubleValue", "()D", false);
+    mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/math/BigDecimal", "<init>", "(D)V", false);
+    mv.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL, "java/math/BigDecimal", "toBigInteger", "()" + BIG_DESC, false);
+    mv.visitInsn(Opcodes.ARETURN);
+
+    mv.visitLabel(notDouble);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.INSTANCEOF, "java/lang/Boolean");
+    mv.visitJumpInsn(Opcodes.IFEQ, notBool);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitMethodInsn(
+        Opcodes.INVOKESTATIC, CLASS_INTERNAL, "toBig", "(Ljava/lang/Object;)" + BIG_DESC, false);
+    mv.visitInsn(Opcodes.ARETURN);
+
+    mv.visitLabel(notBool);
+    mv.visitTypeInsn(Opcodes.NEW, BIG);
+    mv.visitInsn(Opcodes.DUP);
     mv.visitVarInsn(Opcodes.ALOAD, 0);
     mv.visitMethodInsn(
         Opcodes.INVOKESTATIC,
@@ -265,8 +316,152 @@ class RuntimeBuiltins {
         "(Ljava/lang/Object;)Ljava/lang/String;",
         false);
     mv.visitMethodInsn(
-        Opcodes.INVOKESTATIC, "java/lang/Integer", "parseInt", "(Ljava/lang/String;)I", false);
-    mv.visitInsn(Opcodes.IRETURN);
+        Opcodes.INVOKEVIRTUAL, "java/lang/String", "trim", "()Ljava/lang/String;", false);
+    mv.visitMethodInsn(Opcodes.INVOKESPECIAL, BIG, "<init>", "(Ljava/lang/String;)V", false);
+    mv.visitInsn(Opcodes.ARETURN);
+    mv.visitMaxs(0, 0);
+    mv.visitEnd();
+  }
+
+  private static void emitToBig(ClassWriter cw) {
+    // BigInteger toBig(Object v): coerces an untyped value to an int.
+    //   if (v instanceof BigInteger) return (BigInteger) v;
+    //   if (v instanceof Boolean) return ((Boolean) v) ? ONE : ZERO;
+    //   return BigInteger.valueOf(((Number) v).longValue());
+    MethodVisitor mv =
+        cw.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+            "toBig",
+            "(Ljava/lang/Object;)" + BIG_DESC,
+            null,
+            null);
+    mv.visitCode();
+    Label notBig = new Label();
+    Label notBool = new Label();
+    Label isFalse = new Label();
+
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.INSTANCEOF, BIG);
+    mv.visitJumpInsn(Opcodes.IFEQ, notBig);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.CHECKCAST, BIG);
+    mv.visitInsn(Opcodes.ARETURN);
+
+    mv.visitLabel(notBig);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.INSTANCEOF, "java/lang/Boolean");
+    mv.visitJumpInsn(Opcodes.IFEQ, notBool);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Boolean");
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Boolean", "booleanValue", "()Z", false);
+    mv.visitJumpInsn(Opcodes.IFEQ, isFalse);
+    mv.visitFieldInsn(Opcodes.GETSTATIC, BIG, "ONE", BIG_DESC);
+    mv.visitInsn(Opcodes.ARETURN);
+    mv.visitLabel(isFalse);
+    mv.visitFieldInsn(Opcodes.GETSTATIC, BIG, "ZERO", BIG_DESC);
+    mv.visitInsn(Opcodes.ARETURN);
+
+    mv.visitLabel(notBool);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Number");
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/Number", "longValue", "()J", false);
+    mv.visitMethodInsn(Opcodes.INVOKESTATIC, BIG, "valueOf", "(J)" + BIG_DESC, false);
+    mv.visitInsn(Opcodes.ARETURN);
+    mv.visitMaxs(0, 0);
+    mv.visitEnd();
+  }
+
+  private static void emitFloorDiv(ClassWriter cw) {
+    // BigInteger floordiv(BigInteger a, BigInteger b): Python-style floor division.
+    //   BigInteger[] qr = a.divideAndRemainder(b);
+    //   BigInteger q = qr[0], r = qr[1];
+    //   if (r.signum() != 0 && r.signum() != b.signum()) q = q.subtract(ONE);
+    //   return q;
+    MethodVisitor mv =
+        cw.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+            "floordiv",
+            "(" + BIG_DESC + BIG_DESC + ")" + BIG_DESC,
+            null,
+            null);
+    mv.visitCode();
+    Label done = new Label();
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitVarInsn(Opcodes.ALOAD, 1);
+    mv.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL,
+        BIG,
+        "divideAndRemainder",
+        "(" + BIG_DESC + ")[" + BIG_DESC,
+        false);
+    mv.visitVarInsn(Opcodes.ASTORE, 2); // qr
+    mv.visitVarInsn(Opcodes.ALOAD, 2);
+    mv.visitInsn(Opcodes.ICONST_0);
+    mv.visitInsn(Opcodes.AALOAD);
+    mv.visitVarInsn(Opcodes.ASTORE, 3); // q
+    mv.visitVarInsn(Opcodes.ALOAD, 2);
+    mv.visitInsn(Opcodes.ICONST_1);
+    mv.visitInsn(Opcodes.AALOAD);
+    mv.visitVarInsn(Opcodes.ASTORE, 4); // r
+
+    mv.visitVarInsn(Opcodes.ALOAD, 4);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "signum", "()I", false);
+    mv.visitJumpInsn(Opcodes.IFEQ, done);
+    mv.visitVarInsn(Opcodes.ALOAD, 4);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "signum", "()I", false);
+    mv.visitVarInsn(Opcodes.ALOAD, 1);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "signum", "()I", false);
+    mv.visitJumpInsn(Opcodes.IF_ICMPEQ, done);
+    mv.visitVarInsn(Opcodes.ALOAD, 3);
+    mv.visitFieldInsn(Opcodes.GETSTATIC, BIG, "ONE", BIG_DESC);
+    mv.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL, BIG, "subtract", "(" + BIG_DESC + ")" + BIG_DESC, false);
+    mv.visitVarInsn(Opcodes.ASTORE, 3);
+
+    mv.visitLabel(done);
+    mv.visitVarInsn(Opcodes.ALOAD, 3);
+    mv.visitInsn(Opcodes.ARETURN);
+    mv.visitMaxs(0, 0);
+    mv.visitEnd();
+  }
+
+  private static void emitFloorMod(ClassWriter cw) {
+    // BigInteger floormod(BigInteger a, BigInteger b): Python-style modulo (sign follows b).
+    //   BigInteger r = a.remainder(b);
+    //   if (r.signum() != 0 && r.signum() != b.signum()) r = r.add(b);
+    //   return r;
+    MethodVisitor mv =
+        cw.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+            "floormod",
+            "(" + BIG_DESC + BIG_DESC + ")" + BIG_DESC,
+            null,
+            null);
+    mv.visitCode();
+    Label done = new Label();
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitVarInsn(Opcodes.ALOAD, 1);
+    mv.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL, BIG, "remainder", "(" + BIG_DESC + ")" + BIG_DESC, false);
+    mv.visitVarInsn(Opcodes.ASTORE, 2); // r
+
+    mv.visitVarInsn(Opcodes.ALOAD, 2);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "signum", "()I", false);
+    mv.visitJumpInsn(Opcodes.IFEQ, done);
+    mv.visitVarInsn(Opcodes.ALOAD, 2);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "signum", "()I", false);
+    mv.visitVarInsn(Opcodes.ALOAD, 1);
+    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, BIG, "signum", "()I", false);
+    mv.visitJumpInsn(Opcodes.IF_ICMPEQ, done);
+    mv.visitVarInsn(Opcodes.ALOAD, 2);
+    mv.visitVarInsn(Opcodes.ALOAD, 1);
+    mv.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL, BIG, "add", "(" + BIG_DESC + ")" + BIG_DESC, false);
+    mv.visitVarInsn(Opcodes.ASTORE, 2);
+
+    mv.visitLabel(done);
+    mv.visitVarInsn(Opcodes.ALOAD, 2);
+    mv.visitInsn(Opcodes.ARETURN);
     mv.visitMaxs(0, 0);
     mv.visitEnd();
   }
@@ -401,14 +596,32 @@ class RuntimeBuiltins {
   }
 
   private static void emitRound(ClassWriter cw) {
-    // int round(double v) { return (int) Math.round(v); }
+    // BigInteger round(double v) {
+    //   if (Math.abs(v) < 4.0E18) return BigInteger.valueOf(Math.round(v));
+    //   return new BigDecimal(v).toBigInteger();   // so large a double is already integral
+    // }
     MethodVisitor mv =
-        cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "round", "(D)I", null, null);
+        cw.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "round", "(D)" + BIG_DESC, null, null);
     mv.visitCode();
+    Label large = new Label();
+    mv.visitVarInsn(Opcodes.DLOAD, 0);
+    mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Math", "abs", "(D)D", false);
+    mv.visitLdcInsn(4.0E18);
+    mv.visitInsn(Opcodes.DCMPG);
+    mv.visitJumpInsn(Opcodes.IFGE, large);
     mv.visitVarInsn(Opcodes.DLOAD, 0);
     mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Math", "round", "(D)J", false);
-    mv.visitInsn(Opcodes.L2I);
-    mv.visitInsn(Opcodes.IRETURN);
+    mv.visitMethodInsn(Opcodes.INVOKESTATIC, BIG, "valueOf", "(J)" + BIG_DESC, false);
+    mv.visitInsn(Opcodes.ARETURN);
+    mv.visitLabel(large);
+    mv.visitTypeInsn(Opcodes.NEW, "java/math/BigDecimal");
+    mv.visitInsn(Opcodes.DUP);
+    mv.visitVarInsn(Opcodes.DLOAD, 0);
+    mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/math/BigDecimal", "<init>", "(D)V", false);
+    mv.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL, "java/math/BigDecimal", "toBigInteger", "()" + BIG_DESC, false);
+    mv.visitInsn(Opcodes.ARETURN);
     mv.visitMaxs(0, 0);
     mv.visitEnd();
   }
@@ -518,35 +731,36 @@ class RuntimeBuiltins {
   }
 
   private static void emitSum(ClassWriter cw) {
-    // int sum(int[] arr) { int s = 0; for (int v : arr) s += v; return s; }
+    // BigInteger sum(int[] arr) { long s = 0; for (int v : arr) s += v; return valueOf(s); }
+    // A long cannot overflow here: an array holds at most 2^31 ints of magnitude <= 2^31.
     MethodVisitor mv =
-        cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "sum", "([I)I", null, null);
+        cw.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "sum", "([I)" + BIG_DESC, null, null);
     mv.visitCode();
-    mv.visitInsn(Opcodes.ICONST_0);
-    mv.visitVarInsn(Opcodes.ISTORE, 1);
+    mv.visitInsn(Opcodes.LCONST_0);
+    mv.visitVarInsn(Opcodes.LSTORE, 1); // s (slots 1-2)
     Label loop = new Label();
     Label end = new Label();
     mv.visitInsn(Opcodes.ICONST_0);
-    mv.visitVarInsn(Opcodes.ISTORE, 2);
+    mv.visitVarInsn(Opcodes.ISTORE, 3); // i
     mv.visitLabel(loop);
-    mv.visitVarInsn(Opcodes.ILOAD, 2);
+    mv.visitVarInsn(Opcodes.ILOAD, 3);
     mv.visitVarInsn(Opcodes.ALOAD, 0);
     mv.visitInsn(Opcodes.ARRAYLENGTH);
     mv.visitJumpInsn(Opcodes.IF_ICMPGE, end);
-    mv.visitVarInsn(Opcodes.ILOAD, 1);
+    mv.visitVarInsn(Opcodes.LLOAD, 1);
     mv.visitVarInsn(Opcodes.ALOAD, 0);
-    mv.visitVarInsn(Opcodes.ILOAD, 2);
+    mv.visitVarInsn(Opcodes.ILOAD, 3);
     mv.visitInsn(Opcodes.IALOAD);
-    mv.visitInsn(Opcodes.IADD);
-    mv.visitVarInsn(Opcodes.ISTORE, 1);
-    mv.visitVarInsn(Opcodes.ILOAD, 2);
-    mv.visitInsn(Opcodes.ICONST_1);
-    mv.visitInsn(Opcodes.IADD);
-    mv.visitVarInsn(Opcodes.ISTORE, 2);
+    mv.visitInsn(Opcodes.I2L);
+    mv.visitInsn(Opcodes.LADD);
+    mv.visitVarInsn(Opcodes.LSTORE, 1);
+    mv.visitIincInsn(3, 1);
     mv.visitJumpInsn(Opcodes.GOTO, loop);
     mv.visitLabel(end);
-    mv.visitVarInsn(Opcodes.ILOAD, 1);
-    mv.visitInsn(Opcodes.IRETURN);
+    mv.visitVarInsn(Opcodes.LLOAD, 1);
+    mv.visitMethodInsn(Opcodes.INVOKESTATIC, BIG, "valueOf", "(J)" + BIG_DESC, false);
+    mv.visitInsn(Opcodes.ARETURN);
     mv.visitMaxs(0, 0);
     mv.visitEnd();
   }
