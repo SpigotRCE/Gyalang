@@ -3,6 +3,7 @@ package xyz.spigotrce.gyalang;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -87,6 +88,7 @@ public class CodeGenerator {
 
     Map<String, byte[]> result = new HashMap<>();
     result.put(RuntimeBuiltins.CLASS_INTERNAL, RuntimeBuiltins.generate());
+    result.put(MetadataAnnotation.INTERNAL, MetadataAnnotation.generate());
     for (ClassDef clazz : classList) {
       result.put(internalName(clazz.name()), generateClass(scope, clazz));
     }
@@ -134,6 +136,81 @@ public class CodeGenerator {
     }
   }
 
+  private boolean isEntryClass(ClassDef clazz) {
+    if (!clazz.name().equals("Main")) {
+      return false;
+    }
+    for (FuncDef method : clazz.methods()) {
+      if (method.name().equals("main") && !isInstanceMethod(method)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Gyalang-level field declarations as "name:type", in declaration order. */
+  private List<String> metadataFields(ClassDef clazz) {
+    Map<String, String> types = new LinkedHashMap<>();
+    for (FuncDef method : clazz.methods()) {
+      collectFieldTypes(method.body(), types);
+    }
+    List<String> result = new ArrayList<>();
+    for (Map.Entry<String, String> entry : types.entrySet()) {
+      result.add(entry.getKey() + ":" + entry.getValue());
+    }
+    return result;
+  }
+
+  private void collectFieldTypes(Block block, Map<String, String> types) {
+    for (Stmt stmt : block.statements()) {
+      if (stmt instanceof SetAttr(Identifier receiver, String name, Expr value, String type)) {
+        if (receiver.name().equals("self") && type != null) {
+          types.putIfAbsent(name, type);
+        }
+      } else if (stmt instanceof Block inner) {
+        collectFieldTypes(inner, types);
+      } else if (stmt instanceof IfStmt(Expr cond, Block thenBlock, Block elseBlock)) {
+        collectFieldTypes(thenBlock, types);
+        if (elseBlock != null) {
+          collectFieldTypes(elseBlock, types);
+        }
+      } else if (stmt instanceof WhileStmt(Expr cond, Block body)) {
+        collectFieldTypes(body, types);
+      } else if (stmt instanceof ForStmt(String variable, String type, Expr iterable, Block body)) {
+        collectFieldTypes(body, types);
+      }
+    }
+  }
+
+  /** Gyalang-level signatures: "[static ]name(p:type[=default],...)->return". */
+  private List<String> metadataMethods(ClassDef clazz) {
+    List<String> result = new ArrayList<>();
+    for (FuncDef method : clazz.methods()) {
+      StringBuilder sb = new StringBuilder();
+      if (!isInstanceMethod(method)) {
+        sb.append("static ");
+      }
+      sb.append(method.name()).append('(');
+      boolean first = true;
+      for (Param param : method.parameters()) {
+        if (!first) {
+          sb.append(',');
+        }
+        first = false;
+        if (param.isVararg()) {
+          sb.append('*');
+        }
+        sb.append(param.name()).append(':').append(param.type());
+        if (param.default_() != null) {
+          sb.append("=default");
+        }
+      }
+      sb.append(")->").append(method.returnType());
+      result.add(sb.toString());
+    }
+    return result;
+  }
+
   private byte[] generateClass(ProgramScope scope, ClassDef clazz) {
     Map<String, String> fields = scope.fields.get(clazz.name());
     ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
@@ -144,6 +221,13 @@ public class CodeGenerator {
         null,
         "java/lang/Object",
         null);
+    cw.visitSource(filename, null);
+    MetadataAnnotation.annotate(
+        cw,
+        isEntryClass(clazz) ? MetadataAnnotation.KIND_ENTRY : MetadataAnnotation.KIND_CLASS,
+        filename,
+        metadataFields(clazz),
+        metadataMethods(clazz));
 
     for (Map.Entry<String, String> field : fields.entrySet()) {
       cw.visitField(Opcodes.ACC_PUBLIC, field.getKey(), field.getValue(), null, null).visitEnd();

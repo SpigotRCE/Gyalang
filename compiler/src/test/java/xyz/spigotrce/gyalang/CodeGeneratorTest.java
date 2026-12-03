@@ -21,13 +21,14 @@ import xyz.spigotrce.gyalang.ast.StringLiteral;
 class CodeGeneratorTest {
 
   @Test
-  void emptyProgramProducesOnlyRuntimeClass() {
+  void emptyProgramProducesOnlyRuntimeClasses() {
     CodeGenerator gen = new CodeGenerator("test.glg");
     Map<String, byte[]> result = gen.generateClasses(new Program(List.of()));
 
     assertNotNull(result);
     assertTrue(result.containsKey("xyz/spigotrce/gyalang/runtime/Builtins"));
-    assertEquals(1, result.size());
+    assertTrue(result.containsKey("xyz/spigotrce/gyalang/runtime/Metadata"));
+    assertEquals(2, result.size());
   }
 
   @Test
