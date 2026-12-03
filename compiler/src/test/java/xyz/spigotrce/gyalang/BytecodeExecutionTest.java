@@ -40,10 +40,10 @@ class BytecodeExecutionTest {
 
   @Test
   void runsPrintProgram() throws Exception {
-    Program program = mainProgram(print(new StringLiteral("hello from gylang")));
+    Program program = mainProgram(print(new StringLiteral("hello from gyalang")));
 
     String output = compileAndRun(program, "hello.glg");
-    assertEquals("hello from gylang", output.trim());
+    assertEquals("hello from gyalang", output.trim());
   }
 
   private static Program mainProgram(Stmt... body) {

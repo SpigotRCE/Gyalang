@@ -8,7 +8,7 @@ import java.util.Map;
 public class Main {
   public static void main(String[] args) {
     if (args.length == 0) {
-      System.out.println("Usage: gylang <source.glg> [output-dir]");
+      System.out.println("Usage: gyalang <source.glg> [output-dir]");
       return;
     }
 

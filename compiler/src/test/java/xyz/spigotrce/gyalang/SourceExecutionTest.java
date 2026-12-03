@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Compiles real Gylang source (as it would be written in a .glg file) through the full lexer ->
+ * Compiles real Gyalang source (as it would be written in a .glg file) through the full lexer ->
  * parser -> codegen pipeline, then runs the output with the real JVM.
  */
 class SourceExecutionTest {

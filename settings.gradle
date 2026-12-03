@@ -1,4 +1,4 @@
-rootProject.name = "Gylang"
+rootProject.name = "Gyalang"
 
 include "ast"
 include "compiler"

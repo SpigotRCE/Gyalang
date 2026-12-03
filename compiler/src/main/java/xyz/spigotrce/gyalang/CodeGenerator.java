@@ -39,8 +39,8 @@ import xyz.spigotrce.gyalang.ast.VarDecl;
 import xyz.spigotrce.gyalang.ast.WhileStmt;
 
 /**
- * Generates JVM bytecode (using OW2 ASM) directly from a class-based Gylang {@link Program} AST.
- * Each Gylang class becomes one JVM class; instance methods, {@code __init__} constructors, and the
+ * Generates JVM bytecode (using OW2 ASM) directly from a class-based Gyalang {@link Program} AST.
+ * Each Gyalang class becomes one JVM class; instance methods, {@code __init__} constructors, and the
  * static {@code Main.main} entry point are mapped onto standard JVM constructs. Stack frames are
  * computed by ASM's {@code COMPUTE_FRAMES} which can be replaced with a class hierarchy based
  * computer.
@@ -970,7 +970,7 @@ public class CodeGenerator {
             && method != null
             && !isInstanceMethod(method);
     if (isMain) {
-      // entry point is not a callable from Gylang code; treat as unsupported
+      // entry point is not a callable from Gyalang code; treat as unsupported
       throw new UnsupportedOperationException("Cannot call Main.main()");
     }
     emitArgs(mv, ctx, frame, scope, fields, call, method, false);

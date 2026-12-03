@@ -6,10 +6,10 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 /**
- * Generates the runtime class that provides the built-in functions available to Gylang programs
+ * Generates the runtime class that provides the built-in functions available to Gyalang programs
  * (print, input, len, int, float, str, bool).
  *
- * <p>The produced class contains one static method per built-in. Compiled Gylang programs invoke
+ * <p>The produced class contains one static method per built-in. Compiled Gyalang programs invoke
  * these methods directly. Frames are computed by ASM's {@code COMPUTE_FRAMES}.
  */
 class RuntimeBuiltins {
@@ -52,7 +52,7 @@ class RuntimeBuiltins {
     // Object print(Object[] objects, String sep, String end, Object file, boolean flush)
     //   System.out.print(stringify(args, sep)); System.out.print(end); return null;
     // file/flush are accepted for Python signature compatibility and ignored
-    // (Gylang always writes to stdout).
+    // (Gyalang always writes to stdout).
     MethodVisitor mv =
         cw.visitMethod(
             Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
