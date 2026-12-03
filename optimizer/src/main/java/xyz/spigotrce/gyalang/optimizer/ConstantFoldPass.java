@@ -58,8 +58,8 @@ public class ConstantFoldPass implements OptimizationPass {
       }
       return new Block(inner);
     }
-    if (stmt instanceof ForStmt(String variable, Expr iterable, Block body)) {
-      return new ForStmt(variable, foldExpr(iterable), (Block) foldStmt(body));
+    if (stmt instanceof ForStmt(String variable, String type, Expr iterable, Block body)) {
+      return new ForStmt(variable, type, foldExpr(iterable), (Block) foldStmt(body));
     }
     return stmt;
   }

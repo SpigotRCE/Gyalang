@@ -27,6 +27,7 @@ class RuntimeBuiltins {
         "java/lang/Object",
         null);
 
+    emitStringify(cw);
     emitPrint(cw);
     emitInput(cw);
     emitLen(cw);
@@ -46,6 +47,58 @@ class RuntimeBuiltins {
 
     cw.visitEnd();
     return cw.toByteArray();
+  }
+
+  private static void emitStringify(ClassWriter cw) {
+    // String stringify(Object v) {
+    //   if (v == null) return "None";
+    //   if (v instanceof Boolean) return ((Boolean) v).booleanValue() ? "True" : "False";
+    //   return String.valueOf(v);
+    // }
+    // Matches Python's text for None and booleans.
+    MethodVisitor mv =
+        cw.visitMethod(
+            Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+            "stringify",
+            "(Ljava/lang/Object;)Ljava/lang/String;",
+            null,
+            null);
+    mv.visitCode();
+    Label notNull = new Label();
+    Label notBool = new Label();
+    Label isFalse = new Label();
+
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitJumpInsn(Opcodes.IFNONNULL, notNull);
+    mv.visitLdcInsn("None");
+    mv.visitInsn(Opcodes.ARETURN);
+
+    mv.visitLabel(notNull);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.INSTANCEOF, "java/lang/Boolean");
+    mv.visitJumpInsn(Opcodes.IFEQ, notBool);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitTypeInsn(Opcodes.CHECKCAST, "java/lang/Boolean");
+    mv.visitMethodInsn(
+        Opcodes.INVOKEVIRTUAL, "java/lang/Boolean", "booleanValue", "()Z", false);
+    mv.visitJumpInsn(Opcodes.IFEQ, isFalse);
+    mv.visitLdcInsn("True");
+    mv.visitInsn(Opcodes.ARETURN);
+    mv.visitLabel(isFalse);
+    mv.visitLdcInsn("False");
+    mv.visitInsn(Opcodes.ARETURN);
+
+    mv.visitLabel(notBool);
+    mv.visitVarInsn(Opcodes.ALOAD, 0);
+    mv.visitMethodInsn(
+        Opcodes.INVOKESTATIC,
+        "java/lang/String",
+        "valueOf",
+        "(Ljava/lang/Object;)Ljava/lang/String;",
+        false);
+    mv.visitInsn(Opcodes.ARETURN);
+    mv.visitMaxs(0, 0);
+    mv.visitEnd();
   }
 
   private static void emitPrint(ClassWriter cw) {
@@ -94,15 +147,15 @@ class RuntimeBuiltins {
     mv.visitInsn(Opcodes.POP);
     mv.visitLabel(notFirst);
 
-    // sb.append(String.valueOf(args[i]));
+    // sb.append(stringify(args[i]));
     mv.visitVarInsn(Opcodes.ALOAD, 5);
     mv.visitVarInsn(Opcodes.ALOAD, 0);
     mv.visitVarInsn(Opcodes.ILOAD, 6);
     mv.visitInsn(Opcodes.AALOAD);
     mv.visitMethodInsn(
         Opcodes.INVOKESTATIC,
-        "java/lang/String",
-        "valueOf",
+        CLASS_INTERNAL,
+        "stringify",
         "(Ljava/lang/Object;)Ljava/lang/String;",
         false);
     mv.visitMethodInsn(
@@ -239,7 +292,7 @@ class RuntimeBuiltins {
   }
 
   private static void emitStr(ClassWriter cw) {
-    // String str(Object value) { return String.valueOf(value); }
+    // String str(Object value) { return stringify(value); }
     MethodVisitor mv =
         cw.visitMethod(
             Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
@@ -251,8 +304,8 @@ class RuntimeBuiltins {
     mv.visitVarInsn(Opcodes.ALOAD, 0);
     mv.visitMethodInsn(
         Opcodes.INVOKESTATIC,
-        "java/lang/String",
-        "valueOf",
+        CLASS_INTERNAL,
+        "stringify",
         "(Ljava/lang/Object;)Ljava/lang/String;",
         false);
     mv.visitInsn(Opcodes.ARETURN);

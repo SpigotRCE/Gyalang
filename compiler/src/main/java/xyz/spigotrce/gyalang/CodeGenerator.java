@@ -128,7 +128,7 @@ public class CodeGenerator {
         }
       } else if (stmt instanceof WhileStmt(Expr cond, Block body)) {
         scanFields(body, declared, literals, names);
-      } else if (stmt instanceof ForStmt(String variable, Expr iterable, Block body)) {
+      } else if (stmt instanceof ForStmt(String variable, String type, Expr iterable, Block body)) {
         scanFields(body, declared, literals, names);
       }
     }
@@ -183,15 +183,24 @@ public class CodeGenerator {
     boolean isMain = className.equals("Main") && !isInstance && func.name().equals("main");
     Map<String, String> fields = scope.fields.get(className);
 
+    String returnDesc;
+    if (isConstructor || isMain || "None".equals(func.returnType())) {
+      returnDesc = "V";
+    } else if (func.returnType() == null) {
+      returnDesc = OBJECT;
+    } else {
+      returnDesc = descriptorFor(func.returnType());
+    }
+
     String descriptor;
     if (isConstructor) {
       descriptor = "(" + paramDescs(func, true) + ")V";
     } else if (isMain) {
       descriptor = "([Ljava/lang/String;)V";
     } else if (isInstance) {
-      descriptor = "(" + paramDescs(func, true) + ")Ljava/lang/Object;";
+      descriptor = "(" + paramDescs(func, true) + ")" + returnDesc;
     } else {
-      descriptor = "(" + paramDescs(func, false) + ")Ljava/lang/Object;";
+      descriptor = "(" + paramDescs(func, false) + ")" + returnDesc;
     }
 
     int access = Opcodes.ACC_PUBLIC | (isMain || !isInstance ? Opcodes.ACC_STATIC : 0);
@@ -219,16 +228,15 @@ public class CodeGenerator {
       frame.nextSlot++; // the JVM reserves slot 0 for the implicit String[] args
     }
 
-    MethodCtx ctx = new MethodCtx(className, isConstructor, isMain);
+    MethodCtx ctx = new MethodCtx(className, isConstructor, isMain, returnDesc);
     for (Stmt stmt : func.body().statements()) {
       emitStmt(mv, ctx, frame, scope, fields, stmt);
     }
 
-    if (isConstructor || isMain) {
+    if ("V".equals(returnDesc)) {
       mv.visitInsn(Opcodes.RETURN);
     } else {
-      mv.visitInsn(Opcodes.ACONST_NULL);
-      mv.visitInsn(Opcodes.ARETURN);
+      emitDefaultReturn(mv, returnDesc);
     }
     mv.visitMaxs(0, 0);
     mv.visitEnd();
@@ -343,7 +351,9 @@ public class CodeGenerator {
       ExprStmt exprStmt) {
     String desc = typeOf(mv, ctx, frame, scope, fields, exprStmt.expr());
     emitExpr(mv, ctx, frame, scope, fields, exprStmt.expr());
-    mv.visitInsn(width(desc) == 2 ? Opcodes.POP2 : Opcodes.POP);
+    if (!"V".equals(desc)) {
+      mv.visitInsn(width(desc) == 2 ? Opcodes.POP2 : Opcodes.POP);
+    }
   }
 
   private void emitIf(
@@ -441,7 +451,8 @@ public class CodeGenerator {
       ForStmt forStmt) {
     LocalVar arr = allocateLocal(frame, "__for_objarr_" + frame.nextSlot, "[Ljava/lang/Object;");
     LocalVar index = allocateLocal(frame, "__for_index_" + frame.nextSlot, "I");
-    LocalVar item = allocateLocal(frame, forStmt.variable(), OBJECT);
+    String itemDesc = forStmt.type() == null ? OBJECT : descriptorFor(forStmt.type());
+    LocalVar item = allocateLocal(frame, forStmt.variable(), itemDesc);
 
     emitExpr(mv, ctx, frame, scope, fields, forStmt.iterable());
     store(mv, arr);
@@ -458,6 +469,7 @@ public class CodeGenerator {
     load(mv, arr);
     load(mv, index);
     mv.visitInsn(Opcodes.AALOAD);
+    coerceObject(mv, itemDesc);
     store(mv, item);
     emitBlock(mv, ctx, frame, scope, fields, forStmt.body());
     load(mv, index);
@@ -477,7 +489,9 @@ public class CodeGenerator {
       ForStmt forStmt) {
     LocalVar arr = allocateLocal(frame, "__for_range_" + frame.nextSlot, "[I");
     LocalVar index = allocateLocal(frame, "__for_index_" + frame.nextSlot, "I");
-    LocalVar item = allocateLocal(frame, forStmt.variable(), "I");
+    LocalVar item =
+        allocateLocal(
+            frame, forStmt.variable(), forStmt.type() == null ? "I" : descriptorFor(forStmt.type()));
 
     emitRangeCall(mv, ctx, frame, scope, fields, (CallExpr) forStmt.iterable());
     store(mv, arr);
@@ -571,23 +585,51 @@ public class CodeGenerator {
       ProgramScope scope,
       Map<String, String> fields,
       ReturnStmt returnStmt) {
-    if (ctx.isConstructor() || ctx.isVoidMain()) {
+    String returnDesc = ctx.returnDesc();
+    if ("V".equals(returnDesc)) {
       if (returnStmt.value() != null) {
         String desc = typeOf(mv, ctx, frame, scope, fields, returnStmt.value());
         emitExpr(mv, ctx, frame, scope, fields, returnStmt.value());
-        mv.visitInsn(width(desc) == 2 ? Opcodes.POP2 : Opcodes.POP);
+        if (!"V".equals(desc)) {
+          mv.visitInsn(width(desc) == 2 ? Opcodes.POP2 : Opcodes.POP);
+        }
       }
       mv.visitInsn(Opcodes.RETURN);
       return;
     }
-    if (returnStmt.value() != null) {
-      emitExpr(mv, ctx, frame, scope, fields, returnStmt.value());
-      boxIfNeeded(mv, ctx, frame, scope, fields, returnStmt.value());
-      mv.visitInsn(Opcodes.ARETURN);
-    } else {
-      mv.visitInsn(Opcodes.ACONST_NULL);
-      mv.visitInsn(Opcodes.ARETURN);
+    if (returnStmt.value() == null) {
+      emitDefaultReturn(mv, returnDesc);
+      return;
     }
+    emitExpr(mv, ctx, frame, scope, fields, returnStmt.value());
+    convert(mv, ctx, frame, scope, fields, returnStmt.value(), returnDesc);
+    mv.visitInsn(returnOpcode(returnDesc));
+  }
+
+  private void emitDefaultReturn(MethodVisitor mv, String returnDesc) {
+    switch (returnDesc) {
+      case "I", "Z" -> {
+        mv.visitInsn(Opcodes.ICONST_0);
+        mv.visitInsn(Opcodes.IRETURN);
+      }
+      case "D" -> {
+        mv.visitInsn(Opcodes.DCONST_0);
+        mv.visitInsn(Opcodes.DRETURN);
+      }
+      case "V" -> mv.visitInsn(Opcodes.RETURN);
+      default -> {
+        mv.visitInsn(Opcodes.ACONST_NULL);
+        mv.visitInsn(Opcodes.ARETURN);
+      }
+    }
+  }
+
+  private int returnOpcode(String returnDesc) {
+    return switch (returnDesc) {
+      case "I", "Z" -> Opcodes.IRETURN;
+      case "D" -> Opcodes.DRETURN;
+      default -> Opcodes.ARETURN;
+    };
   }
 
   private void emitCondition(
@@ -978,7 +1020,7 @@ public class CodeGenerator {
         Opcodes.INVOKESTATIC,
         internalName(className),
         methodName,
-        "(" + paramDescs(method, false) + ")Ljava/lang/Object;",
+        "(" + paramDescs(method, false) + ")" + returnDesc(method),
         false);
   }
 
@@ -1004,7 +1046,7 @@ public class CodeGenerator {
           Opcodes.INVOKEVIRTUAL,
           internalName(className),
           methodName,
-          "(" + paramDescs(method, true) + ")Ljava/lang/Object;",
+          "(" + paramDescs(method, true) + ")" + returnDesc(method),
           false);
     } else {
       // calling a static method through an instance
@@ -1013,7 +1055,7 @@ public class CodeGenerator {
           Opcodes.INVOKESTATIC,
           internalName(className),
           methodName,
-          "(" + paramDescs(method, false) + ")Ljava/lang/Object;",
+          "(" + paramDescs(method, false) + ")" + returnDesc(method),
           false);
     }
   }
@@ -1340,6 +1382,16 @@ public class CodeGenerator {
     };
   }
 
+  private String returnDesc(FuncDef method) {
+    if (method == null || method.returnType() == null) {
+      return OBJECT;
+    }
+    if (method.returnType().equals("None")) {
+      return "V";
+    }
+    return descriptorFor(method.returnType());
+  }
+
   private String literalDesc(Expr expr) {
     if (expr instanceof IntLiteral) {
       return "I";
@@ -1435,6 +1487,21 @@ public class CodeGenerator {
           default -> OBJECT;
         };
       }
+      if (call.callee() instanceof GetAttr(Expr receiver, String methodName)) {
+        String receiverType = typeOf(mv, ctx, frame, scope, fields, receiver);
+        String className = null;
+        if (receiverType.startsWith("class:")) {
+          className = receiverType.substring("class:".length());
+        } else if (receiverType.startsWith("L" + CLASS_PREFIX)) {
+          className = classOf(receiverType);
+        }
+        if (className != null) {
+          FuncDef method = findMethod(scope.classes.get(className), methodName);
+          if (method != null) {
+            return returnDesc(method);
+          }
+        }
+      }
       return OBJECT;
     }
     return OBJECT;
@@ -1501,6 +1568,28 @@ public class CodeGenerator {
       Map<String, String> fields,
       Expr expr) {
     boxPrimitive(mv, typeOf(mv, ctx, frame, scope, fields, expr));
+  }
+
+  private void coerceObject(MethodVisitor mv, String target) {
+    switch (target) {
+      case OBJECT -> {
+        // already an object reference
+      }
+      case "I" ->
+          mv.visitMethodInsn(
+              Opcodes.INVOKEVIRTUAL, "java/lang/Integer", "intValue", "()I", false);
+      case "D" ->
+          mv.visitMethodInsn(
+              Opcodes.INVOKEVIRTUAL, "java/lang/Double", "doubleValue", "()D", false);
+      case "Z" ->
+          mv.visitMethodInsn(
+              Opcodes.INVOKEVIRTUAL, "java/lang/Boolean", "booleanValue", "()Z", false);
+      default -> {
+        if (target.startsWith("L") && target.endsWith(";")) {
+          mv.visitTypeInsn(Opcodes.CHECKCAST, target.substring(1, target.length() - 1));
+        }
+      }
+    }
   }
 
   private void boxPrimitive(MethodVisitor mv, String desc) {
@@ -1584,7 +1673,8 @@ public class CodeGenerator {
     return "D".equals(desc) || "J".equals(desc) ? 2 : 1;
   }
 
-  private record MethodCtx(String className, boolean isConstructor, boolean isVoidMain) {}
+  private record MethodCtx(
+      String className, boolean isConstructor, boolean isVoidMain, String returnDesc) {}
 
   private record LocalVar(int slot, String desc) {}
 

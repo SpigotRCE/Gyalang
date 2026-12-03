@@ -63,7 +63,7 @@ class ParserTest {
         new StringBuilder(
             """
         class Main:
-            def main(self):
+            def main(self: Main) -> None:
         """);
     for (String line : bodyLines) {
       sb.append("        ").append(line).append('\n');
@@ -84,26 +84,26 @@ class ParserTest {
 
   @Test
   void parsesAssignment() {
-    Block body = mainBody(main("x = 42"));
-    Assignment assignment = assertInstanceOf(Assignment.class, body.statements().getFirst());
-    assertEquals("x", assignment.name());
-    assertEquals(42, assertInstanceOf(IntLiteral.class, assignment.value()).value());
+    Block body = mainBody(main("x: int = 42"));
+    VarDecl decl = assertInstanceOf(VarDecl.class, body.statements().getFirst());
+    assertEquals("x", decl.name());
+    assertEquals(42, assertInstanceOf(IntLiteral.class, decl.value()).value());
   }
 
   @Test
   void parsesArithmeticWithPrecedence() {
-    Block body = mainBody(main("y = 1 + 2 * 3"));
-    Assignment assignment = assertInstanceOf(Assignment.class, body.statements().getFirst());
-    BinExpr expr = assertInstanceOf(BinExpr.class, assignment.value());
+    Block body = mainBody(main("y: int = 1 + 2 * 3"));
+    VarDecl decl = assertInstanceOf(VarDecl.class, body.statements().getFirst());
+    BinExpr expr = assertInstanceOf(BinExpr.class, decl.value());
     assertEquals(BinExpr.Op.ADD, expr.op());
     assertEquals(BinExpr.Op.MUL, assertInstanceOf(BinExpr.class, expr.right()).op());
   }
 
   @Test
   void parsesComparisonAndLogical() {
-    Block body = mainBody(main("z = 1 < 2 and True"));
-    Assignment assignment = assertInstanceOf(Assignment.class, body.statements().getFirst());
-    BinExpr and = assertInstanceOf(BinExpr.class, assignment.value());
+    Block body = mainBody(main("z: bool = 1 < 2 and True"));
+    VarDecl decl = assertInstanceOf(VarDecl.class, body.statements().getFirst());
+    BinExpr and = assertInstanceOf(BinExpr.class, decl.value());
     assertEquals(BinExpr.Op.AND, and.op());
     assertEquals(BinExpr.Op.LT, assertInstanceOf(BinExpr.class, and.left()).op());
     assertTrue(assertInstanceOf(BoolLiteral.class, and.right()).value());
@@ -114,9 +114,9 @@ class ParserTest {
     Block body =
         mainBody(
             main(
-                "if x > 1:",
+                "if 1 > 1:",
                 "    print(\"a\")",
-                "elif x > 2:",
+                "elif 2 > 2:",
                 "    print(\"b\")",
                 "else:",
                 "    print(\"c\")"));
@@ -131,26 +131,29 @@ class ParserTest {
 
   @Test
   void parsesWhileLoop() {
-    Block body = mainBody(main("while i < 3:", "    print(i)", "    i = i + 1"));
-    WhileStmt loop = assertInstanceOf(WhileStmt.class, body.statements().getFirst());
+    Block body =
+        mainBody(main("i: int = 0", "while i < 3:", "    print(i)", "    i = i + 1"));
+    WhileStmt loop = assertInstanceOf(WhileStmt.class, body.statements().get(1));
     assertInstanceOf(BinExpr.class, loop.condition());
     assertEquals(2, loop.body().statements().size());
   }
 
   @Test
   void parsesForLoop() {
-    Block body = mainBody(main("for ch in \"abc\":", "    print(ch)"));
-    ForStmt loop = assertInstanceOf(ForStmt.class, body.statements().getFirst());
+    Block body = mainBody(main("ch: str", "for ch in \"abc\":", "    print(ch)"));
+    ForStmt loop = assertInstanceOf(ForStmt.class, body.statements().get(1));
     assertEquals("ch", loop.variable());
+    assertEquals("str", loop.type());
     assertInstanceOf(StringLiteral.class, loop.iterable());
     assertEquals(1, loop.body().statements().size());
   }
 
   @Test
   void parsesRangeForLoop() {
-    Block body = mainBody(main("for i in range(1, 5):", "    print(i)"));
-    ForStmt loop = assertInstanceOf(ForStmt.class, body.statements().getFirst());
+    Block body = mainBody(main("i: int", "for i in range(1, 5):", "    print(i)"));
+    ForStmt loop = assertInstanceOf(ForStmt.class, body.statements().get(1));
     assertEquals("i", loop.variable());
+    assertEquals("int", loop.type());
     Expr iterable = loop.iterable();
     assertInstanceOf(CallExpr.class, iterable);
     CallExpr call = (CallExpr) iterable;
@@ -176,7 +179,7 @@ class ParserTest {
         parseOr(
             """
         class Main:
-            def greet(name, greeting="Hello", punct="!"):
+            def greet(name: str, greeting: str = "Hello", punct: str = "!") -> None:
                 pass
         """);
     FuncDef greet = mainOf(program);
@@ -196,7 +199,7 @@ class ParserTest {
             parseOr(
                 """
             class Main:
-                def main(self):
+                def main(self: Main) -> None:
                     print("a", sep="-", "b")
             """));
   }
@@ -209,7 +212,7 @@ class ParserTest {
             parseOr(
                 """
             class Main:
-                def f(a=1, b):
+                def f(a: int = 1, b: int) -> None:
                     pass
             """));
   }
@@ -220,7 +223,7 @@ class ParserTest {
         parseOr(
             """
         class Point:
-            def __init__(self, x: int, y: int):
+            def __init__(self: Point, x: int, y: int) -> None:
                 pass
         """);
     ClassDef clazz = assertInstanceOf(ClassDef.class, program.statements().getFirst());
@@ -228,7 +231,7 @@ class ParserTest {
     FuncDef init = clazz.methods().getFirst();
     assertEquals("__init__", init.name());
     assertEquals("self", init.parameters().getFirst().name());
-    assertEquals("obj", init.parameters().getFirst().type());
+    assertEquals("Point", init.parameters().getFirst().type());
     assertEquals("x", init.parameters().get(1).name());
     assertEquals("int", init.parameters().get(1).type());
     assertEquals("y", init.parameters().get(2).name());
@@ -241,29 +244,27 @@ class ParserTest {
         parseOr(
             """
         class A:
-            def main(self):
+            def main(self: A) -> None:
                 pass
 
         class B:
-            def helper(self):
+            def helper(self: B) -> None:
                 pass
         """);
     assertEquals(2, program.statements().size());
   }
 
   @Test
-  void parsesUntypedParameters() {
-    Program program =
-        parseOr(
-            """
+  void rejectsUntypedParameters() {
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            parseOr(
+                """
         class Foo:
-            def bar(self, a, b):
+            def bar(self: Foo, a, b) -> None:
                 pass
-        """);
-    FuncDef bar = ((ClassDef) program.statements().getFirst()).methods().getFirst();
-    assertEquals(
-        List.of(new Param("self", "obj"), new Param("a", "obj"), new Param("b", "obj")),
-        bar.parameters());
+        """));
   }
 
   @Test
@@ -272,11 +273,12 @@ class ParserTest {
         parseOr(
             """
         class Util:
-            def double(n: int):
+            def double(n: int) -> int:
                 return n
         """);
     FuncDef method = ((ClassDef) program.statements().getFirst()).methods().getFirst();
     assertEquals(new Param("n", "int"), method.parameters().getFirst());
+    assertEquals("int", method.returnType());
   }
 
   @Test
@@ -302,14 +304,15 @@ class ParserTest {
         parseOr(
             """
         class Main:
-            def add(self, a, b):
+            def add(self: Main, a: int, b: int) -> int:
                 return a
         """);
     FuncDef func = mainOf(program);
     assertEquals("add", func.name());
     assertEquals(
-        List.of(new Param("self", "obj"), new Param("a", "obj"), new Param("b", "obj")),
+        List.of(new Param("self", "Main"), new Param("a", "int"), new Param("b", "int")),
         func.parameters());
+    assertEquals("int", func.returnType());
     ReturnStmt ret = assertInstanceOf(ReturnStmt.class, func.body().statements().getFirst());
     assertInstanceOf(Identifier.class, ret.value());
   }
@@ -333,16 +336,16 @@ class ParserTest {
 
   @Test
   void parsesBuiltinCallExpression() {
-    Block body = mainBody(main("x = len(\"hello\")"));
-    Assignment assignment = assertInstanceOf(Assignment.class, body.statements().getFirst());
-    CallExpr call = assertInstanceOf(CallExpr.class, assignment.value());
+    Block body = mainBody(main("x: int = len(\"hello\")"));
+    VarDecl decl = assertInstanceOf(VarDecl.class, body.statements().getFirst());
+    CallExpr call = assertInstanceOf(CallExpr.class, decl.value());
     assertEquals("len", assertInstanceOf(Identifier.class, call.callee()).name());
     assertEquals(1, call.arguments().size());
   }
 
   @Test
   void parsesPassStatement() {
-    Block body = mainBody(main("if x:", "    pass"));
+    Block body = mainBody(main("if True:", "    pass"));
     IfStmt iff = assertInstanceOf(IfStmt.class, body.statements().getFirst());
     assertInstanceOf(PassStmt.class, iff.thenBlock().statements().getFirst());
   }
@@ -353,7 +356,7 @@ class ParserTest {
         parseOr(
             """
         class Main:
-            def f(self):
+            def f(self: Main) -> None:
                 return
         """);
     FuncDef func = mainOf(program);
@@ -367,8 +370,8 @@ class ParserTest {
         parseOr(
             """
         class Main:
-            def main(self):
-                x = 1
+            def main(self: Main) -> None:
+                x: int = 1
                 while x < 2:
                     x = x + 1""");
     ClassDef clazz = assertInstanceOf(ClassDef.class, program.statements().getFirst());
@@ -386,10 +389,8 @@ class ParserTest {
   }
 
   @Test
-  void parsesAttributeAssignmentWithoutType() {
-    Block body = mainBody(main("self.count = 5"));
-    SetAttr set = assertInstanceOf(SetAttr.class, body.statements().getFirst());
-    assertNull(set.type());
+  void rejectsAttributeAssignmentWithoutType() {
+    assertThrows(IllegalStateException.class, () -> parseOr(main("self.count = 5")));
   }
 
   @Test
@@ -413,9 +414,9 @@ class ParserTest {
 
   @Test
   void parsesAttributeRead() {
-    Block body = mainBody(main("x = p.count"));
-    Assignment assignment = assertInstanceOf(Assignment.class, body.statements().getFirst());
-    GetAttr attr = assertInstanceOf(GetAttr.class, assignment.value());
+    Block body = mainBody(main("x: int = p.count"));
+    VarDecl decl = assertInstanceOf(VarDecl.class, body.statements().getFirst());
+    GetAttr attr = assertInstanceOf(GetAttr.class, decl.value());
     assertEquals("count", attr.name());
   }
 

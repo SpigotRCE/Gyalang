@@ -24,9 +24,9 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
-                x = 5
-                y = 3
+            def main() -> None:
+                x: int = 5
+                y: int = 3
                 print(x)
                 print(x + y)
         """;
@@ -54,7 +54,7 @@ class SourceExecutionTest {
 
     String output;
     try (InputStream is = process.getInputStream();
-        ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+         ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
       byte[] buf = new byte[4096];
       int n;
       while ((n = is.read(buf)) != -1) {
@@ -73,8 +73,8 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
-                x = 5
+            def main() -> None:
+                x: int = 5
                 if x > 3:
                     print("big")
                 else:
@@ -88,8 +88,8 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
-                i = 0
+            def main() -> None:
+                i: int = 0
                 while i < 3:
                     print(i)
                     i = i + 1
@@ -107,12 +107,13 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
-                out = ""
+            def main() -> None:
+                out: str = ""
+                ch: str
                 for ch in "abc":
                     out = out + ch
                 print(out)
-                count = 0
+                count: int = 0
                 for ch in "hello":
                     count = count + 1
                 print(count)
@@ -125,8 +126,9 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
-                total = 0
+            def main() -> None:
+                total: int = 0
+                i: int
                 for i in range(4):
                     total = total + i
                 print(total)
@@ -152,7 +154,7 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
+            def main() -> None:
                 print(abs(-5))
                 print(abs(-2.5))
                 print(min(3, 7))
@@ -176,7 +178,7 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
+            def main() -> None:
                 print(sum(range(1, 5)))
                 print(ord("A"))
                 print(chr(66))
@@ -196,7 +198,7 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
+            def main() -> None:
                 print("Hello", "World")
                 print("a", "b", "c", sep=", ")
                 print("x", end="")
@@ -215,7 +217,7 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
+            def main() -> None:
                 print("a", "b", sep="-", file="io", flush=True)
                 print("c", flush=False)
                 print("d", end="")
@@ -233,11 +235,11 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def greet(name, greeting="Hello", punct="!"):
+            def greet(name: str, greeting: str = "Hello", punct: str = "!") -> None:
                 print(greeting, name, sep=" ", end="")
                 print(punct)
 
-            def main():
+            def main() -> None:
                 Main.greet("Alice")
                 Main.greet("Bob", "Hi")
                 Main.greet("Carol", greeting="Hey", punct=".")
@@ -257,14 +259,14 @@ class SourceExecutionTest {
     String source =
         """
         class Point:
-            def __init__(self, x=0, y=0):
-                self.x = x
-                self.y = y
-            def show(self):
+            def __init__(self: Point, x: int = 0, y: int = 0) -> None:
+                self.x: int = x
+                self.y: int = y
+            def show(self: Point) -> None:
                 print(self.x, self.y, sep=",")
 
         class Main:
-            def main():
+            def main() -> None:
                 Point().show()
                 Point(3).show()
                 Point(3, 4).show()
@@ -284,13 +286,14 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def show(label, *nums):
+            def show(label: str, *nums: int) -> None:
                 print(label, end=":")
+                n: int
                 for n in nums:
                     print(" ", n, sep="", end="")
                 print()
 
-            def main():
+            def main() -> None:
                 Main.show("none")
                 Main.show("one", 5)
                 Main.show("three", 1, 2, 3)
@@ -308,11 +311,11 @@ class SourceExecutionTest {
     String source =
         """
         class Math:
-            def add(self, a: int, b: int):
+            def add(self: Math, a: int, b: int) -> int:
                 return a + b
 
         class Main:
-            def main():
+            def main() -> None:
                 print(Math().add(40, 2))
         """;
     assertEquals("42", executeSource(source, "method.glg"));
@@ -323,11 +326,11 @@ class SourceExecutionTest {
     String source =
         """
         class Util:
-            def double(n: int):
+            def double(n: int) -> int:
                 return n * 2
 
         class Main:
-            def main():
+            def main() -> None:
                 print(Util.double(21))
         """;
     assertEquals("42", executeSource(source, "static.glg"));
@@ -338,18 +341,18 @@ class SourceExecutionTest {
     String source =
         """
         class Counter:
-            def __init__(self, start: int):
+            def __init__(self: Counter, start: int) -> None:
                 self.count: int = start
 
-            def bump(self):
+            def bump(self: Counter) -> None:
                 self.count = self.count + 1
 
-            def get(self):
+            def get(self: Counter) -> int:
                 return self.count
 
         class Main:
-            def main():
-                c = Counter(10)
+            def main() -> None:
+                c: Counter = Counter(10)
                 c.bump()
                 c.bump()
                 print(c.get())
@@ -362,19 +365,19 @@ class SourceExecutionTest {
     String source =
         """
         class Counter:
-            def __init__(self, start: int):
+            def __init__(self: Counter, start: int) -> None:
                 self.count: int = start
 
-            def bump(self):
+            def bump(self: Counter) -> None:
                 self.count = self.count + 1
 
-            def get(self):
+            def get(self: Counter) -> int:
                 return self.count
 
         class Main:
-            def main():
-                a = Counter(0)
-                b = Counter(100)
+            def main() -> None:
+                a: Counter = Counter(0)
+                b: Counter = Counter(100)
                 a.bump()
                 print(a.get())
                 print(b.get())
@@ -387,8 +390,8 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
-                s = "hello"
+            def main() -> None:
+                s: str = "hello"
                 print(len(s))
                 print(str(100))
         """;
@@ -400,7 +403,7 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
+            def main() -> None:
                 a: int = 10
                 b: float = a
                 print(a)
@@ -414,7 +417,7 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
+            def main() -> None:
                 count: int
                 print(count)
         """;
@@ -426,8 +429,8 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
-                x = 2 + 3.5
+            def main() -> None:
+                x: float = 2 + 3.5
                 print(x)
         """;
     assertEquals("5.5", executeSource(source, "mixed.glg"));
@@ -438,18 +441,18 @@ class SourceExecutionTest {
     String source =
         """
         class Bank:
-            def __init__(self):
+            def __init__(self: Bank) -> None:
                 self.balance: float = 0.0
 
-            def deposit(self, amount: float):
+            def deposit(self: Bank, amount: float) -> None:
                 self.balance = self.balance + amount
 
-            def get_balance(self):
+            def get_balance(self: Bank) -> float:
                 return self.balance
 
         class Main:
-            def main():
-                b = Bank()
+            def main() -> None:
+                b: Bank = Bank()
                 b.deposit(1.5)
                 b.deposit(2.25)
                 print(b.get_balance())
@@ -462,7 +465,7 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
+            def main() -> None:
                 a: int = 1
                 a = "oops"
         """;
@@ -474,7 +477,7 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def main():
+            def main() -> None:
                 print(x)
                 x = 1
         """;
@@ -486,7 +489,7 @@ class SourceExecutionTest {
     String source =
         """
         class Foo:
-            def main():
+            def main() -> None:
                 print(1)
         """;
     assertThrows(IllegalStateException.class, () -> new Compiler(source, "nomain.glg").compile());
@@ -497,7 +500,7 @@ class SourceExecutionTest {
     String source =
         """
         class Main:
-            def helper(self):
+            def helper(self: Main) -> None:
                 print(1)
         """;
     assertThrows(IllegalStateException.class, () -> new Compiler(source, "nomethod.glg").compile());

@@ -1,7 +1,11 @@
 package xyz.spigotrce.gyalang;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import xyz.spigotrce.gyalang.ast.Assignment;
 import xyz.spigotrce.gyalang.ast.BinExpr;
 import xyz.spigotrce.gyalang.ast.Block;
@@ -33,6 +37,10 @@ import xyz.spigotrce.gyalang.ast.WhileStmt;
 public class Parser {
   private final List<Token> tokens;
   private final String filename;
+  private final Map<String, String> declaredLocals = new HashMap<>();
+  private final Set<String> declaredFields = new HashSet<>();
+  private final Map<String, Integer> untypedFieldAssignments = new HashMap<>();
+  private String currentClass;
   private int pos;
 
   public Parser(List<Token> tokens, String filename) {
@@ -58,6 +66,9 @@ public class Parser {
   private Stmt classDef() {
     expectKeyword("class");
     Token name = expect(Token.Type.IDENT);
+    currentClass = name.value();
+    declaredFields.clear();
+    untypedFieldAssignments.clear();
     expect(Token.Type.COLON);
     expectEol();
     expect(Token.Type.INDENT);
@@ -73,6 +84,16 @@ public class Parser {
       methods.add(methodDef());
     }
     expect(Token.Type.DEDENT);
+    for (Map.Entry<String, Integer> assignment : untypedFieldAssignments.entrySet()) {
+      if (!declaredFields.contains(assignment.getKey())) {
+        throw errorAt(
+            "field '"
+                + assignment.getKey()
+                + "' must be declared with a type before it is assigned",
+            assignment.getValue());
+      }
+    }
+    currentClass = null;
     return new ClassDef(name.value(), methods);
   }
 
@@ -88,9 +109,26 @@ public class Parser {
     }
     validateParameterOrder(parameters, name.value());
     expect(Token.Type.RPAREN);
+    expect(Token.Type.ARROW);
+    String returnType = expectReturnType(name.value());
     expect(Token.Type.COLON);
+    if (!parameters.isEmpty() && parameters.getFirst().name().equals("self")) {
+      String selfType = parameters.getFirst().type();
+      if (currentClass != null && !selfType.equals(currentClass)) {
+        throw error(
+            "parameter 'self' in method '"
+                + name.value()
+                + "' must be declared as '"
+                + currentClass
+                + "'");
+      }
+    }
+    declaredLocals.clear();
+    for (Param param : parameters) {
+      declaredLocals.put(param.name(), param.type());
+    }
     Block body = block();
-    return new FuncDef(name.value(), parameters, body);
+    return new FuncDef(name.value(), parameters, body, returnType);
   }
 
   private void validateParameterOrder(List<Param> params, String funcName) {
@@ -121,11 +159,11 @@ public class Parser {
   private Param parameter() {
     boolean vararg = match(Token.Type.STAR);
     Token name = expect(Token.Type.IDENT);
-    String type = "obj";
-    if (check(Token.Type.COLON)) {
-      advance();
-      type = expectTypeAnnotation();
+    if (!check(Token.Type.COLON)) {
+      throw error("parameter '" + name.value() + "' must have a type annotation");
     }
+    advance();
+    String type = parseDeclaredType("parameter '" + name.value() + "'");
     Expr def = null;
     if (match(Token.Type.EQUALS)) {
       def = expression();
@@ -156,30 +194,56 @@ public class Parser {
   private Stmt assignmentOrExpression() {
     Expr head = postfix();
     if (isSimpleIdentifier(head)) {
+      String name = ((Identifier) head).name();
       if (match(Token.Type.COLON)) {
-        String type = expectTypeAnnotation();
+        String type = parseDeclaredType("variable '" + name + "'");
         Expr value = match(Token.Type.EQUALS) ? expression() : null;
         expectEol();
-        return new VarDecl(((Identifier) head).name(), type, value);
+        String existing = declaredLocals.putIfAbsent(name, type);
+        if (existing != null) {
+          // Python allows repeating a bare annotation ("i: int"); accept it only when it is
+          // an exact repeat with the same type and no value, and treat it as a no-op.
+          if (value == null && existing.equals(type)) {
+            return new PassStmt();
+          }
+          throw error("variable '" + name + "' is already declared");
+        }
+        return new VarDecl(name, type, value);
       }
       if (match(Token.Type.EQUALS)) {
+        if (!declaredLocals.containsKey(name)) {
+          throw error("variable '" + name + "' must be declared with a type before it is assigned");
+        }
         Expr value = expression();
         expectEol();
-        return new Assignment(((Identifier) head).name(), value);
+        return new Assignment(name, value);
       }
       return callOrError(head);
     }
     if (head instanceof GetAttr(Expr receiver, String name)) {
       String type = null;
       if (match(Token.Type.COLON)) {
-        type = expectTypeAnnotation();
+        type = parseDeclaredType("field '" + name + "'");
+        if (receiver instanceof Identifier(String receiverName)
+            && receiverName.equals("self")) {
+          declaredFields.add(name);
+        }
       }
       if (match(Token.Type.EQUALS)) {
+        if (type == null
+            && receiver instanceof Identifier(String receiverName)
+            && receiverName.equals("self")) {
+          untypedFieldAssignments.putIfAbsent(name, peek().position());
+        }
         Expr value = expression();
         expectEol();
         return new SetAttr(receiver, name, value, type);
       }
       if (type != null) {
+        if (receiver instanceof Identifier(String receiverName)
+            && receiverName.equals("self")) {
+          declaredFields.add(name);
+        }
         expectEol();
         return new SetAttr(receiver, name, null, type);
       }
@@ -204,7 +268,24 @@ public class Parser {
     return check(Token.Type.IDENT) && peek(1).type() == Token.Type.EQUALS;
   }
 
-  private String expectTypeAnnotation() {
+  private String parseDeclaredType(String description) {
+    String type = expectTypeAnnotation(description);
+    if (type.equals("obj")) {
+      throw error("Missing type annotation for " + description);
+    }
+    return type;
+  }
+
+  private String expectReturnType(String functionName) {
+    Token token = peek();
+    if (token.type() == Token.Type.KEYWORD && token.value().equals("None")) {
+      advance();
+      return "None";
+    }
+    return parseDeclaredType("return type of function '" + functionName + "'");
+  }
+
+  private String expectTypeAnnotation(String description) {
     Token token = peek();
     if (token.type() == Token.Type.KEYWORD && isTypeAnnotation(token.value())) {
       advance();
@@ -214,7 +295,7 @@ public class Parser {
       advance();
       return token.value();
     }
-    throw error("Expected type annotation but found " + token);
+    throw error("Expected type annotation for " + description + " but found " + token);
   }
 
   private void expectEol() {
@@ -282,11 +363,27 @@ public class Parser {
   private Stmt forStatement() {
     expectKeyword("for");
     Token variable = expect(Token.Type.IDENT);
+    if (check(Token.Type.COLON)) {
+      throw error(
+          "for-loop variable '"
+              + variable.value()
+              + "' cannot be annotated in the loop header (not valid Python); declare it before"
+              + " the loop, e.g. '"
+              + variable.value()
+              + ": int'");
+    }
+    String type = declaredLocals.get(variable.value());
+    if (type == null) {
+      throw error(
+          "for-loop variable '"
+              + variable.value()
+              + "' must be declared with a type before the loop");
+    }
     expectKeyword("in");
     Expr iterable = expression();
     expect(Token.Type.COLON);
     Block body = block();
-    return new ForStmt(variable.value(), iterable, body);
+    return new ForStmt(variable.value(), type, iterable, body);
   }
 
   private Stmt returnStatement() {
@@ -537,7 +634,10 @@ public class Parser {
   }
 
   private IllegalStateException error(String message) {
-    return new IllegalStateException(
-        message + " in " + filename + " at offset " + peek().position());
+    return errorAt(message, peek().position());
+  }
+
+  private IllegalStateException errorAt(String message, int position) {
+    return new IllegalStateException(message + " in " + filename + " at offset " + position);
   }
 }

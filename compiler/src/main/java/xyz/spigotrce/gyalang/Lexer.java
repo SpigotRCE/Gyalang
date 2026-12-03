@@ -206,6 +206,10 @@ public class Lexer {
         return new Token(Token.Type.PLUS, "+", filename, pos - 1);
       }
       case '-' -> {
+        if (next == '>') {
+          pos += 2;
+          return new Token(Token.Type.ARROW, "->", filename, pos - 2);
+        }
         pos++;
         return new Token(Token.Type.MINUS, "-", filename, pos - 1);
       }

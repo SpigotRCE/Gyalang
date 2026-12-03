@@ -29,6 +29,7 @@ public record Token(Type type, String value, String filename, int position) {
     COLON,
     COMMA,
     DOT,
+    ARROW,
 
     EOF
   }

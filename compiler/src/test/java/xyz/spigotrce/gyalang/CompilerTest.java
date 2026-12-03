@@ -22,13 +22,13 @@ class CompilerTest {
         new Compiler(
             """
         class Main:
-            def main():
+            def main() -> None:
                 pass""",
             "main.glg");
     assertEquals(
         """
         class Main:
-            def main():
+            def main() -> None:
                 pass""",
         compiler.getSource());
     assertEquals("main.glg", compiler.getFilename());
@@ -40,7 +40,7 @@ class CompilerTest {
         new Compiler(
             """
             class Main:
-                def main():
+                def main() -> None:
                     print("hi")
             """,
             "hello.glg");

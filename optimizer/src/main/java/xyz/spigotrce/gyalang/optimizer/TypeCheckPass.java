@@ -23,6 +23,7 @@ import xyz.spigotrce.gyalang.ast.Identifier;
 import xyz.spigotrce.gyalang.ast.IfStmt;
 import xyz.spigotrce.gyalang.ast.IntLiteral;
 import xyz.spigotrce.gyalang.ast.NamedArg;
+import xyz.spigotrce.gyalang.ast.NoneLiteral;
 import xyz.spigotrce.gyalang.ast.Param;
 import xyz.spigotrce.gyalang.ast.PassStmt;
 import xyz.spigotrce.gyalang.ast.Program;
@@ -99,8 +100,6 @@ public class TypeCheckPass implements OptimizationPass {
           if (self.name().equals("self")) {
             if (type != null) {
               info.fields.putIfAbsent(name, resolveType(type));
-            } else if (value != null && literalTypeOf(value) != null) {
-              info.fields.putIfAbsent(name, literalTypeOf(value));
             }
           }
         }
@@ -112,26 +111,11 @@ public class TypeCheckPass implements OptimizationPass {
           }
         }
         case WhileStmt(Expr c, Block body) -> collectFieldDecls(info, body);
-        case ForStmt(String variable, Expr iterable, Block body) -> collectFieldDecls(info, body);
+        case ForStmt(String variable, String type, Expr iterable, Block body) ->
+            collectFieldDecls(info, body);
         default -> {}
       }
     }
-  }
-
-  private String literalTypeOf(Expr expr) {
-    if (expr instanceof IntLiteral) {
-      return "int";
-    }
-    if (expr instanceof FloatLiteral) {
-      return "float";
-    }
-    if (expr instanceof StringLiteral) {
-      return "str";
-    }
-    if (expr instanceof BoolLiteral) {
-      return "bool";
-    }
-    return null;
   }
 
   private void checkMethod(String className, ClassInfo info, FuncDef method) {
@@ -140,14 +124,42 @@ public class TypeCheckPass implements OptimizationPass {
     if (!instance && params.stream().anyMatch(p -> p.name().equals("self"))) {
       throw illegal("'self' must be the first parameter of method '" + method.name() + "'");
     }
-    Frame frame = new Frame(className, instance);
+    String returnType = method.returnType();
+    if (returnType == null || returnType.equals("obj")) {
+      throw illegal("method '" + method.name() + "' must declare an explicit return type");
+    }
+    if (!returnType.equals("None")) {
+      returnType = resolveType(returnType);
+    }
+    if (method.name().equals("__init__") && !returnType.equals("None")) {
+      throw illegal("constructor '" + className + ".__init__' must return None");
+    }
+    if (className.equals("Main")
+        && method.name().equals("main")
+        && !instance
+        && !returnType.equals("None")) {
+      throw illegal("entry point 'Main.main' must return None");
+    }
+    Frame frame = new Frame(className, instance, returnType);
     if (instance) {
+      String selfType = params.getFirst().type();
+      if (selfType == null || !resolveType(selfType).equals(className)) {
+        throw illegal("'self' in method '" + method.name() + "' must have type " + className);
+      }
       frame.params.put("self", className);
     }
     for (int i = instance ? 1 : 0; i < params.size(); i++) {
       Param param = params.get(i);
-      frame.params.put(
-          param.name(), param.type().equals("obj") ? "obj" : resolveType(param.type()));
+      if (param.type() == null || param.type().equals("obj")) {
+        throw illegal(
+            "parameter '" + param.name() + "' of method '" + method.name()
+                + "' must have an explicit type");
+      }
+      String paramType = resolveType(param.type());
+      if (param.isVararg()) {
+        paramType += "[]";
+      }
+      frame.params.put(param.name(), paramType);
     }
     frames.push(frame);
     try {
@@ -171,31 +183,48 @@ public class TypeCheckPass implements OptimizationPass {
       case SetAttr(Expr receiver, String name, Expr value, String type) ->
           checkSetAttr(receiver, name, value, type);
       case IfStmt(Expr condition, Block thenBlock, Block elseBlock) -> {
-        checkExpr(condition);
+        requireBoolCondition("if", condition);
         checkBlock(thenBlock);
         if (elseBlock != null) {
           checkBlock(elseBlock);
         }
       }
       case WhileStmt(Expr condition, Block body) -> {
-        checkExpr(condition);
+        requireBoolCondition("while", condition);
         checkBlock(body);
       }
-      case ForStmt(String variable, Expr iterable, Block body) -> {
+      case ForStmt(String variable, String type, Expr iterable, Block body) -> {
         checkExpr(iterable);
         String iterableType = typeOfExpr(iterable);
         boolean isRange = isRangeCall(iterable);
-        if (!isRange && !"str".equals(iterableType) && !"obj".equals(iterableType)) {
+        boolean isArray = iterableType.endsWith("[]");
+        if (!isRange && !isArray && !"str".equals(iterableType) && !"obj".equals(iterableType)) {
           throw illegal("for loop cannot iterate over value of type " + iterableType);
         }
-        frame().locals.put(variable, isRange ? "int" : "obj".equals(iterableType) ? "obj" : "str");
+        if (type == null || type.equals("obj")) {
+          throw illegal("for loop variable '" + variable + "' must have an explicit type");
+        }
+        String variableType = resolveType(type);
+        if (isRange && !variableType.equals("int")) {
+          throw illegal("for loop over range must declare its variable as int");
+        }
+        if (!isRange && "str".equals(iterableType) && !variableType.equals("str")) {
+          throw illegal("for loop over str must declare its variable as str");
+        }
+        if (isArray) {
+          String elementType = iterableType.substring(0, iterableType.length() - 2);
+          if (!isObj(elementType) && !variableType.equals(elementType)) {
+            throw illegal(
+                "for loop over "
+                    + elementType
+                    + " array must declare its variable as "
+                    + elementType);
+          }
+        }
+        frame().locals.put(variable, variableType);
         checkBlock(body);
       }
-      case ReturnStmt(Expr value) -> {
-        if (value != null) {
-          checkExpr(value);
-        }
-      }
+      case ReturnStmt(Expr value) -> checkReturn(value);
       case Block block -> checkBlock(block);
       case PassStmt passStmt -> {
         // nothing to check
@@ -204,6 +233,36 @@ public class TypeCheckPass implements OptimizationPass {
         // unknown statements are left to the code generator
       }
     }
+  }
+
+  private void requireBoolCondition(String construct, Expr condition) {
+    String type = typeOfExpr(condition);
+    if (!"bool".equals(type)) {
+      throw illegal(
+          "'" + construct + "' condition must be an explicit bool, got " + type
+              + " (write a comparison instead of relying on truthiness)");
+    }
+  }
+
+  private void checkReturn(Expr value) {
+    String returnType = frame().returnType;
+    if (returnType == null) {
+      if (value != null) {
+        checkExpr(value);
+      }
+      return;
+    }
+    if (returnType.equals("None")) {
+      if (value != null && !(value instanceof NoneLiteral)) {
+        throw illegal("function returning None cannot return a value");
+      }
+      return;
+    }
+    if (value == null) {
+      throw illegal("function returning " + returnType + " must return a value");
+    }
+    checkExpr(value);
+    requireAssignable("return value", returnType, typeOfExpr(value));
   }
 
   private void checkAssignment(String name, Expr value) {
@@ -218,8 +277,7 @@ public class TypeCheckPass implements OptimizationPass {
     }
     String existing = frame().locals.get(name);
     if (existing == null) {
-      frame().locals.put(name, actual);
-      return;
+      throw illegal("variable '" + name + "' must be declared with a type before it is assigned");
     }
     requireAssignable(name, existing, actual);
   }
@@ -249,7 +307,7 @@ public class TypeCheckPass implements OptimizationPass {
       if (declared != null) {
         requireAssignable(name, declared, actual);
       } else {
-        info.fields.putIfAbsent(name, actual);
+        throw illegal("field '" + name + "' must be declared with a type before it is assigned");
       }
     } else if (type != null) {
       info.fields.putIfAbsent(name, declared);
@@ -314,8 +372,8 @@ public class TypeCheckPass implements OptimizationPass {
   private String typeOfUnary(UnaryExpr.Op op, Expr operand) {
     if (op == UnaryExpr.Op.NOT) {
       String type = typeOfExpr(operand);
-      if (!isJumpable(type)) {
-        throw illegal("'not' requires a boolean or int operand, got " + type);
+      if (!"bool".equals(type)) {
+        throw illegal("'not' requires a bool operand, got " + type);
       }
       return "bool";
     }
@@ -331,15 +389,15 @@ public class TypeCheckPass implements OptimizationPass {
       case AND, OR -> {
         String lt = typeOfExpr(left);
         String rt = typeOfExpr(right);
-        if (!isJumpable(lt) || !isJumpable(rt)) {
-          throw illegal("'" + op.name().toLowerCase() + "' requires boolean or int operands");
+        if (!"bool".equals(lt) || !"bool".equals(rt)) {
+          throw illegal("'" + op.name().toLowerCase() + "' requires bool operands");
         }
         return "bool";
       }
       case EQ, NEQ -> {
         String lt = typeOfExpr(left);
         String rt = typeOfExpr(right);
-        boolean numeric = isNumeric(lt) && isNumeric(rt);
+        boolean numeric = isNumeric(lt) && lt.equals(rt);
         boolean booleans = "bool".equals(lt) && "bool".equals(rt);
         if (!numeric && !booleans) {
           throw illegal("invalid equality comparison between " + lt + " and " + rt);
@@ -349,21 +407,25 @@ public class TypeCheckPass implements OptimizationPass {
       case LT, GT, LTE, GTE -> {
         String lt = typeOfExpr(left);
         String rt = typeOfExpr(right);
-        if (!isNumeric(lt) || !isNumeric(rt)) {
-          throw illegal("ordering comparison requires numeric operands, got " + lt + " and " + rt);
+        if (!isNumeric(lt) || !lt.equals(rt)) {
+          throw illegal(
+              "ordering comparison requires operands of the same numeric type, got "
+                  + lt + " and " + rt + " (convert explicitly with int() or float())");
         }
         return "bool";
       }
       default -> {
         String lt = typeOfExpr(left);
         String rt = typeOfExpr(right);
-        if (op == BinExpr.Op.ADD && ("str".equals(lt) || "str".equals(rt))) {
+        if (op == BinExpr.Op.ADD && "str".equals(lt) && "str".equals(rt)) {
           return "str";
         }
-        if (!isNumeric(lt) || !isNumeric(rt)) {
-          throw illegal("arithmetic requires numeric operands, got " + lt + " and " + rt);
+        if (!isNumeric(lt) || !lt.equals(rt)) {
+          throw illegal(
+              "operator requires operands of the same numeric type (or str + str), got "
+                  + lt + " and " + rt + " (convert explicitly with int(), float() or str())");
         }
-        return "float".equals(lt) || "float".equals(rt) ? "float" : "int";
+        return lt;
       }
     }
   }
@@ -407,12 +469,11 @@ public class TypeCheckPass implements OptimizationPass {
   private String constructorType(String className, CallExpr call) {
     ClassInfo info = classes.get(className);
     FuncDef constructor = info.methods.get("__init__");
-    if (constructor == null && !call.arguments().isEmpty()) {
-      throw illegal("class " + className + " has no constructor taking arguments");
+    if (constructor == null) {
+      throw illegal(
+          "class " + className + " must define '__init__' explicitly before it is instantiated");
     }
-    if (constructor != null) {
-      checkArgs(constructor, className + ".<init>", call);
-    }
+    checkArgs(constructor, className + ".<init>", call);
     return className;
   }
 
@@ -428,7 +489,7 @@ public class TypeCheckPass implements OptimizationPass {
       throw illegal("method '" + methodName + "' is static and cannot be called on an instance");
     }
     checkArgs(method, receiverType + "." + methodName, call);
-    return "obj";
+    return methodReturnType(method);
   }
 
   private String staticCallType(String className, String methodName, CallExpr call) {
@@ -440,7 +501,17 @@ public class TypeCheckPass implements OptimizationPass {
       throw illegal("method '" + methodName + "' is an instance method and needs a receiver");
     }
     checkArgs(method, className + "." + methodName, call);
-    return "obj";
+    return methodReturnType(method);
+  }
+
+  private String methodReturnType(FuncDef method) {
+    if (method.returnType() == null) {
+      return "obj";
+    }
+    if (method.returnType().equals("None")) {
+      return "None";
+    }
+    return resolveType(method.returnType());
   }
 
   private void checkArgs(FuncDef method, String signature, CallExpr call) {
@@ -551,8 +622,11 @@ public class TypeCheckPass implements OptimizationPass {
       if (!isNumeric(t)) {
         throw illegal(name + " requires numeric operands, got " + t);
       }
+      if (!t.equals(argTypes.getFirst())) {
+        throw illegal(name + " requires operands of the same numeric type, got " + argTypes);
+      }
     }
-    return argTypes.stream().anyMatch(t -> t.equals("float")) ? "float" : "int";
+    return argTypes.getFirst();
   }
 
   private boolean isRangeCall(Expr expr) {
@@ -578,9 +652,6 @@ public class TypeCheckPass implements OptimizationPass {
     if (declared.equals(actual)) {
       return;
     }
-    if (declared.equals("float") && actual.equals("int")) {
-      return;
-    }
     throw illegal(
         "type mismatch for '" + name + "': declared " + declared + " but assigned " + actual);
   }
@@ -591,10 +662,6 @@ public class TypeCheckPass implements OptimizationPass {
 
   private boolean isNumeric(String type) {
     return "int".equals(type) || "float".equals(type);
-  }
-
-  private boolean isJumpable(String type) {
-    return "int".equals(type) || "bool".equals(type);
   }
 
   private Frame frame() {
@@ -613,12 +680,14 @@ public class TypeCheckPass implements OptimizationPass {
   private static class Frame {
     final String className;
     final boolean instance;
+    final String returnType;
     final Map<String, String> params = new HashMap<>();
     final Map<String, String> locals = new HashMap<>();
 
-    Frame(String className, boolean instance) {
+    Frame(String className, boolean instance, String returnType) {
       this.className = className;
       this.instance = instance;
+      this.returnType = returnType;
     }
   }
 }
