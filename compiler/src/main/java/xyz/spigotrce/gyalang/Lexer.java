@@ -123,19 +123,31 @@ public class Lexer {
       pos++; // skip opening quote
     }
     StringBuilder sb = new StringBuilder();
-    // triple-quoted strings may span multiple lines
+    boolean closed = false;
+    // triple-quoted strings may span multiple lines; single-quoted ones may not
     while (pos < source.length()) {
+      char ch = source.charAt(pos);
       if (triple) {
-        if (source.charAt(pos) == quote && peek(1) == quote && peek(2) == quote) {
+        if (ch == quote && peek(1) == quote && peek(2) == quote) {
           pos += 3;
+          closed = true;
           break;
         }
-      } else if (source.charAt(pos) == quote) {
+      } else if (ch == quote) {
         pos++; // skip closing quote
+        closed = true;
+        break;
+      } else if (ch == '\n' || ch == '\r') {
         break;
       }
-      sb.append(source.charAt(pos));
+      sb.append(ch);
       pos++;
+    }
+    if (!closed) {
+      throw CompileError.atOffset(
+          triple ? "unterminated triple-quoted string literal" : "unterminated string literal",
+          source,
+          start);
     }
     return new Token(Token.Type.STRING, sb.toString(), filename, start);
   }

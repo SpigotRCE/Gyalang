@@ -91,4 +91,36 @@ class CompileErrorTest {
     assertEquals(0, e.getLine());
     assertTrue(e.getMessage().startsWith("bad.glg: error: "), e.getMessage());
   }
+
+  @Test
+  void unterminatedTripleQuotedStringPointsAtItsOpening() {
+    CompileError e =
+        fail(
+            """
+            class Main:
+                def main() -> None:
+                    pass
+
+            \"\"\"
+            never closed
+            """);
+    assertEquals(5, e.getLine());
+    assertEquals(1, e.getColumn());
+    assertTrue(
+        e.getMessage().contains("unterminated triple-quoted string literal"), e.getMessage());
+  }
+
+  @Test
+  void unterminatedSingleLineStringIsRejected() {
+    CompileError e =
+        fail(
+            """
+            class Main:
+                def main() -> None:
+                    print("abc)
+            """);
+    assertEquals(3, e.getLine());
+    assertEquals(15, e.getColumn());
+    assertTrue(e.getMessage().contains("unterminated string literal"), e.getMessage());
+  }
 }
