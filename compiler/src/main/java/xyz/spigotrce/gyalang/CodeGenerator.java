@@ -26,6 +26,7 @@ import xyz.spigotrce.gyalang.ast.GetAttr;
 import xyz.spigotrce.gyalang.ast.Identifier;
 import xyz.spigotrce.gyalang.ast.IfStmt;
 import xyz.spigotrce.gyalang.ast.IntLiteral;
+import xyz.spigotrce.gyalang.ast.LineMarker;
 import xyz.spigotrce.gyalang.ast.NamedArg;
 import xyz.spigotrce.gyalang.ast.NoneLiteral;
 import xyz.spigotrce.gyalang.ast.Param;
@@ -346,6 +347,11 @@ public class CodeGenerator {
         for (Stmt s : statements) {
           emitStmt(mv, ctx, frame, scope, fields, s);
         }
+      }
+      case LineMarker(int line) -> {
+        Label label = new Label();
+        mv.visitLabel(label);
+        mv.visitLineNumber(line, label);
       }
       case PassStmt passStmt -> {
         // no runtime effect

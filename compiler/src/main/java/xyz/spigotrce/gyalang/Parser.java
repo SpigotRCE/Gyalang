@@ -1,6 +1,7 @@
 package xyz.spigotrce.gyalang;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -21,6 +22,7 @@ import xyz.spigotrce.gyalang.ast.GetAttr;
 import xyz.spigotrce.gyalang.ast.Identifier;
 import xyz.spigotrce.gyalang.ast.IfStmt;
 import xyz.spigotrce.gyalang.ast.IntLiteral;
+import xyz.spigotrce.gyalang.ast.LineMarker;
 import xyz.spigotrce.gyalang.ast.NamedArg;
 import xyz.spigotrce.gyalang.ast.NoneLiteral;
 import xyz.spigotrce.gyalang.ast.Param;
@@ -41,11 +43,45 @@ public class Parser {
   private final Set<String> declaredFields = new HashSet<>();
   private final Map<String, Integer> untypedFieldAssignments = new HashMap<>();
   private String currentClass;
+  private final int[] lineStarts;
   private int pos;
 
+  /** Parser without line tracking: no {@link LineMarker}s are produced. */
   public Parser(List<Token> tokens, String filename) {
+    this(tokens, filename, null);
+  }
+
+  /**
+   * Parser with line tracking: when {@code source} is given, a {@link LineMarker} is inserted
+   * before every statement so generated code can map back to source lines.
+   */
+  public Parser(List<Token> tokens, String filename, String source) {
     this.tokens = tokens;
     this.filename = filename;
+    this.lineStarts = source == null ? null : computeLineStarts(source);
+  }
+
+  private static int[] computeLineStarts(String source) {
+    List<Integer> starts = new ArrayList<>();
+    starts.add(0);
+    for (int i = 0; i < source.length(); i++) {
+      if (source.charAt(i) == '\n') {
+        starts.add(i + 1);
+      }
+    }
+    return starts.stream().mapToInt(Integer::intValue).toArray();
+  }
+
+  /** 1-based line containing the given character offset. */
+  private int lineOf(int offset) {
+    int index = Arrays.binarySearch(lineStarts, offset);
+    return index >= 0 ? index + 1 : -index - 1;
+  }
+
+  private void markLine(List<Stmt> out, int offset) {
+    if (lineStarts != null) {
+      out.add(new LineMarker(lineOf(offset)));
+    }
   }
 
   public Program parse() {
@@ -316,6 +352,7 @@ public class Parser {
       if (match(Token.Type.NEWLINE)) {
         continue;
       }
+      markLine(statements, peek().position());
       statements.add(statement());
     }
     expect(Token.Type.DEDENT);
@@ -339,11 +376,15 @@ public class Parser {
   private Stmt ifTail(Expr condition, Block thenBlock) {
     Block elseBlock = null;
     if (checkKeyword("elif")) {
+      int elifOffset = peek().position();
       advance();
       Expr elifCondition = expression();
       expect(Token.Type.COLON);
       Block elifBlock = block();
-      elseBlock = new Block(List.of(ifTail(elifCondition, elifBlock)));
+      List<Stmt> elifStatements = new ArrayList<>();
+      markLine(elifStatements, elifOffset);
+      elifStatements.add(ifTail(elifCondition, elifBlock));
+      elseBlock = new Block(elifStatements);
     } else if (checkKeyword("else")) {
       advance();
       expect(Token.Type.COLON);

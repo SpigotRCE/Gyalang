@@ -73,7 +73,7 @@ public class Compiler {
   public Program parse() {
     Lexer lexer = new Lexer(source, filename);
     List<Token> tokens = lexer.tokenize();
-    Parser parser = new Parser(tokens, filename);
+    Parser parser = new Parser(tokens, filename, source);
     return parser.parse();
   }
 }
