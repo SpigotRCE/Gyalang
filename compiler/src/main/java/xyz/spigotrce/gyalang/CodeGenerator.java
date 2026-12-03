@@ -334,6 +334,18 @@ public class CodeGenerator {
       ProgramScope scope,
       Map<String, String> fields,
       Stmt stmt) {
+    if (stmt instanceof LineMarker marker) {
+      // Remember the line; it is attached to the next statement that really emits code, so
+      // markers in front of 'pass' or nested blocks never create empty or duplicate entries.
+      frame.pendingLine = marker.line();
+      return;
+    }
+    if (frame.pendingLine > 0 && !(stmt instanceof Block) && !(stmt instanceof PassStmt)) {
+      Label label = new Label();
+      mv.visitLabel(label);
+      mv.visitLineNumber(frame.pendingLine, label);
+      frame.pendingLine = 0;
+    }
     switch (stmt) {
       case Assignment assignment -> emitAssignment(mv, ctx, frame, scope, fields, assignment);
       case VarDecl varDecl -> emitVarDecl(mv, ctx, frame, scope, fields, varDecl);
@@ -347,11 +359,6 @@ public class CodeGenerator {
         for (Stmt s : statements) {
           emitStmt(mv, ctx, frame, scope, fields, s);
         }
-      }
-      case LineMarker(int line) -> {
-        Label label = new Label();
-        mv.visitLabel(label);
-        mv.visitLineNumber(line, label);
       }
       case PassStmt passStmt -> {
         // no runtime effect
@@ -1771,6 +1778,7 @@ public class CodeGenerator {
   private static class MethodFrame {
     final Map<String, LocalVar> locals = new HashMap<>();
     int nextSlot;
+    int pendingLine;
   }
 
   private static class ProgramScope {

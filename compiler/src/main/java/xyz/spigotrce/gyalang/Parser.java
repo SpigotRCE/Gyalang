@@ -13,6 +13,7 @@ import xyz.spigotrce.gyalang.ast.Block;
 import xyz.spigotrce.gyalang.ast.BoolLiteral;
 import xyz.spigotrce.gyalang.ast.CallExpr;
 import xyz.spigotrce.gyalang.ast.ClassDef;
+import xyz.spigotrce.gyalang.ast.CompileError;
 import xyz.spigotrce.gyalang.ast.Expr;
 import xyz.spigotrce.gyalang.ast.ExprStmt;
 import xyz.spigotrce.gyalang.ast.FloatLiteral;
@@ -134,6 +135,7 @@ public class Parser {
   }
 
   private FuncDef methodDef() {
+    int defOffset = peek().position();
     expectKeyword("def");
     Token name = expect(Token.Type.IDENT);
     expect(Token.Type.LPAREN);
@@ -164,6 +166,13 @@ public class Parser {
       declaredLocals.put(param.name(), param.type());
     }
     Block body = block();
+    if (lineStarts != null) {
+      // First entry is the 'def' line, so errors about the method itself can be located.
+      List<Stmt> withDefLine = new ArrayList<>();
+      markLine(withDefLine, defOffset);
+      withDefLine.addAll(body.statements());
+      body = new Block(withDefLine);
+    }
     return new FuncDef(name.value(), parameters, body, returnType);
   }
 
@@ -674,11 +683,15 @@ public class Parser {
     return tokens.get(Math.min(pos + ahead, tokens.size() - 1));
   }
 
-  private IllegalStateException error(String message) {
+  private CompileError error(String message) {
     return errorAt(message, peek().position());
   }
 
-  private IllegalStateException errorAt(String message, int position) {
-    return new IllegalStateException(message + " in " + filename + " at offset " + position);
+  private CompileError errorAt(String message, int position) {
+    if (lineStarts == null) {
+      return new CompileError(message + " in " + filename + " at offset " + position, 0, 0);
+    }
+    int line = lineOf(position);
+    return new CompileError(message, line, position - lineStarts[line - 1] + 1);
   }
 }

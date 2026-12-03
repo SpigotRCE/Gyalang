@@ -3,6 +3,7 @@ package xyz.spigotrce.gyalang;
 import java.util.List;
 import java.util.Map;
 import xyz.spigotrce.gyalang.ast.ClassDef;
+import xyz.spigotrce.gyalang.ast.CompileError;
 import xyz.spigotrce.gyalang.ast.FuncDef;
 import xyz.spigotrce.gyalang.ast.Program;
 import xyz.spigotrce.gyalang.ast.Stmt;
@@ -49,7 +50,16 @@ public class Compiler {
   }
 
   public Program parseAndOptimize() {
-    return optimizer.run(parse());
+    Program program = parse();
+    try {
+      return optimizer.run(program);
+    } catch (CompileError e) {
+      throw e.withSource(filename, source);
+    }
+  }
+
+  private CompileError entryError(String message) {
+    return new CompileError(message, 0, 0).withSource(filename, source);
   }
 
   private void requireEntryPoint(Program program) {
@@ -64,16 +74,20 @@ public class Compiler {
             return;
           }
         }
-        throw new IllegalStateException("Entry class 'Main' must define a main() method");
+        throw entryError("entry class 'Main' must define a main() method");
       }
     }
-    throw new IllegalStateException("Program must define an entry class named 'Main'");
+    throw entryError("program must define an entry class named 'Main'");
   }
 
   public Program parse() {
-    Lexer lexer = new Lexer(source, filename);
-    List<Token> tokens = lexer.tokenize();
-    Parser parser = new Parser(tokens, filename, source);
-    return parser.parse();
+    try {
+      Lexer lexer = new Lexer(source, filename);
+      List<Token> tokens = lexer.tokenize();
+      Parser parser = new Parser(tokens, filename, source);
+      return parser.parse();
+    } catch (CompileError e) {
+      throw e.withSource(filename, source);
+    }
   }
 }

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import xyz.spigotrce.gyalang.ast.CompileError;
 
 public class Main {
   public static void main(String[] args) {
@@ -38,6 +39,9 @@ public class Main {
         System.out.println("Wrote " + classFile);
       }
       System.out.println("Run: java -cp " + outputDir + " gyalang.generated.Main");
+    } catch (CompileError e) {
+      System.err.println(e.getMessage());
+      System.exit(1);
     } catch (IOException e) {
       System.err.println("Error writing output: " + e.getMessage());
     }

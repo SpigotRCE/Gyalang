@@ -13,6 +13,7 @@ import xyz.spigotrce.gyalang.ast.Block;
 import xyz.spigotrce.gyalang.ast.BoolLiteral;
 import xyz.spigotrce.gyalang.ast.CallExpr;
 import xyz.spigotrce.gyalang.ast.ClassDef;
+import xyz.spigotrce.gyalang.ast.CompileError;
 import xyz.spigotrce.gyalang.ast.Expr;
 import xyz.spigotrce.gyalang.ast.ExprStmt;
 import xyz.spigotrce.gyalang.ast.FloatLiteral;
@@ -22,6 +23,7 @@ import xyz.spigotrce.gyalang.ast.GetAttr;
 import xyz.spigotrce.gyalang.ast.Identifier;
 import xyz.spigotrce.gyalang.ast.IfStmt;
 import xyz.spigotrce.gyalang.ast.IntLiteral;
+import xyz.spigotrce.gyalang.ast.LineMarker;
 import xyz.spigotrce.gyalang.ast.NamedArg;
 import xyz.spigotrce.gyalang.ast.NoneLiteral;
 import xyz.spigotrce.gyalang.ast.Param;
@@ -44,6 +46,7 @@ public class TypeCheckPass implements OptimizationPass {
           "sqrt", "range", "sum", "ord", "chr");
   private final Map<String, ClassInfo> classes = new HashMap<>();
   private final Deque<Frame> frames = new ArrayDeque<>();
+  private int currentLine;
 
   @Override
   public String getName() {
@@ -54,6 +57,7 @@ public class TypeCheckPass implements OptimizationPass {
   public Program run(Program program) {
     classes.clear();
     frames.clear();
+    currentLine = 0;
     for (Stmt stmt : program.statements()) {
       if (stmt instanceof ClassDef(String name, List<FuncDef> methods)) {
         registerClass(name, methods);
@@ -73,6 +77,7 @@ public class TypeCheckPass implements OptimizationPass {
     ClassInfo info = new ClassInfo();
     for (FuncDef method : methods) {
       if (info.methods.putIfAbsent(method.name(), method) != null) {
+        currentLine = firstLine(method.body());
         throw illegal("duplicate method '" + method.name() + "' in class " + name);
       }
     }
@@ -118,7 +123,16 @@ public class TypeCheckPass implements OptimizationPass {
     }
   }
 
+  /** Line of the 'def' (the parser puts a marker for it first in every method body). */
+  private int firstLine(Block body) {
+    if (!body.statements().isEmpty() && body.statements().getFirst() instanceof LineMarker marker) {
+      return marker.line();
+    }
+    return 0;
+  }
+
   private void checkMethod(String className, ClassInfo info, FuncDef method) {
+    currentLine = firstLine(method.body());
     List<Param> params = method.parameters();
     boolean instance = !params.isEmpty() && params.getFirst().name().equals("self");
     if (!instance && params.stream().anyMatch(p -> p.name().equals("self"))) {
@@ -177,6 +191,7 @@ public class TypeCheckPass implements OptimizationPass {
 
   private void checkStmt(Stmt stmt) {
     switch (stmt) {
+      case LineMarker(int line) -> currentLine = line;
       case ExprStmt(Expr expr) -> checkExpr(expr);
       case Assignment(String name, Expr value) -> checkAssignment(name, value);
       case VarDecl(String name, String type, Expr value) -> checkLocalDecl(name, type, value);
@@ -668,8 +683,8 @@ public class TypeCheckPass implements OptimizationPass {
     return frames.peek();
   }
 
-  private IllegalStateException illegal(String message) {
-    return new IllegalStateException("Type check failed: " + message);
+  private CompileError illegal(String message) {
+    return new CompileError(message, currentLine, 0);
   }
 
   private static class ClassInfo {

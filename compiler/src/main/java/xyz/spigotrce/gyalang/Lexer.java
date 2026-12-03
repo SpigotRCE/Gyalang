@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import xyz.spigotrce.gyalang.ast.CompileError;
 
 public class Lexer {
   private final String source;
@@ -107,8 +108,7 @@ public class Lexer {
         tokens.add(new Token(Token.Type.DEDENT, "", filename, pos));
       }
       if (indents.peek() != level) {
-        throw new IllegalStateException(
-            "Inconsistent indentation in " + filename + " at offset " + pos);
+        throw CompileError.atOffset("inconsistent indentation", source, pos);
       }
     }
   }
@@ -182,8 +182,7 @@ public class Lexer {
           pos += 2;
           return new Token(Token.Type.NOT_EQUALS, "!=", filename, pos - 2);
         }
-        throw new IllegalStateException(
-            "Unexpected character '!' in " + filename + " at offset " + pos);
+        throw CompileError.atOffset("unexpected character '!'", source, pos);
       }
       case '<' -> {
         if (next == '=') {
@@ -246,8 +245,7 @@ public class Lexer {
         return new Token(Token.Type.COMMA, ",", filename, pos - 1);
       }
       default ->
-          throw new IllegalStateException(
-              "Unexpected character '" + c + "' in " + filename + " at offset " + pos);
+          throw CompileError.atOffset("unexpected character '" + c + "'", source, pos);
     }
   }
 
